@@ -15,7 +15,7 @@ Window {
 
     property int tab: 0
     property var tabs: [
-        {label:"General", icon:"⚙"}, {label:"Hotkeys", icon:"⌨"}, {label:"Uploading", icon:"☁"}, {label:"Advanced", icon:"⌁"}, {label:"About", icon:"ⓢ"}
+        {label:"General", icon:"pref-general"}, {label:"Hotkeys", icon:"pref-hotkeys"}, {label:"Uploading", icon:"pref-upload"}, {label:"Advanced", icon:"pref-advanced"}, {label:"About", icon:"pref-about"}
     ]
 
     ColumnLayout {
@@ -33,10 +33,10 @@ Window {
                         width: 78; height: 78
                         Column {
                             anchors.centerIn: parent; spacing: 4
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.icon; font.pixelSize: 27; color: root.tab===index ? "#147df5" : "#777" }
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; font.pixelSize: 13; color: root.tab===index ? "#147df5" : "#73777a" }
+                            ToolbarIcon { anchors.horizontalCenter: parent.horizontalCenter; width:30; height:30; iconSize:30; name:modelData.icon; iconColor:root.tab===index ? "#ff0c01" : "#687078" }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; font.pixelSize: 13; color: root.tab===index ? "#ff0c01" : "#73777a" }
                         }
-                        Rectangle { anchors.fill: parent; radius: 10; z:-1; color: root.tab===index ? "#eef5ff" : "transparent" }
+                        Rectangle { anchors.fill: parent; radius: 10; z:-1; color: root.tab===index ? "#fff0ee" : "transparent" }
                         MouseArea { anchors.fill: parent; onClicked: root.tab=index }
                     }
                 }
@@ -56,6 +56,7 @@ Window {
                     CheckBox { text:"Show a quick thumbnail after Area Capture"; checked:controller.thumbnailAfterArea; onToggled:controller.setSetting("capture/thumbnailAfterArea",checked) }
                     CheckBox { text:"Copy image automatically after capture"; checked:controller.setting("capture/autoCopy",false); onToggled:controller.setSetting("capture/autoCopy",checked) }
                     CheckBox { text:"Save image automatically after capture"; checked:controller.setting("capture/autoSave",false); onToggled:controller.setSetting("capture/autoSave",checked) }
+                    CheckBox { text:"Keep editor open after Copy or Save"; checked:controller.setting("editor/keepOpenAfterExport",false); onToggled:controller.setSetting("editor/keepOpenAfterExport",checked) }
                     Rectangle { Layout.fillWidth:true; height:1; color:"#ddd" }
                     Text { text:"Default screenshot folder"; font.pixelSize:14; font.weight:Font.Medium }
                     RowLayout {
@@ -140,6 +141,10 @@ Window {
                         Text{text:"OCR language";Layout.preferredWidth:180}
                         ComboBox { model:["eng","deu","fra","spa","heb","ara","chi_sim"]; currentIndex:Math.max(0,model.indexOf(controller.setting("ocr/language","eng"))); onActivated:controller.setSetting("ocr/language",currentText) }
                     }
+                    RowLayout {
+                        Text{text:"Copied color format";Layout.preferredWidth:180}
+                        ComboBox { model:["HEX","RGB","HSL"]; currentIndex:Math.max(0,model.indexOf(controller.setting("color/format","HEX"))); onActivated:controller.setSetting("color/format",currentText) }
+                    }
                     CheckBox { text:"Include pointer in captures when supported"; checked:controller.setting("capture/cursor",false); onToggled:controller.setSetting("capture/cursor",checked) }
                     CheckBox { text:"Prefer 100% zoom when the image fits"; checked:controller.setting("editor/prefer100",true); onToggled:controller.setSetting("editor/prefer100",checked) }
                     CheckBox { text:"Enable object snapping"; checked:controller.setting("editor/snapping",true); onToggled:controller.setSetting("editor/snapping",checked) }
@@ -147,7 +152,7 @@ Window {
                     Text { text:"Scrolling capture"; font.pixelSize:14; font.weight:Font.Medium }
                     RowLayout {
                         Text{text:"Maximum stitched height";Layout.preferredWidth:180}
-                        SpinBox { from:2000;to:200000;stepSize:1000;value:controller.setting("scroll/maxHeight",20000);onValueModified:controller.setSetting("scroll/maxHeight",value) }
+                        SpinBox { from:2000;to:400000;stepSize:1000;value:controller.setting("scroll/maxHeight",20000);onValueModified:controller.setSetting("scroll/maxHeight",value) }
                         Text{text:"px"}
                     }
                 }

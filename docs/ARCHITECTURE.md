@@ -6,7 +6,7 @@
 
 1. `grim` provides a zero-dialog, native Wayland screencopy path.
 2. Area capture asks `grim` for one image per `QScreen`, then creates one LayerShellQt overlay on each corresponding output.
-3. The selected overlay reports logical coordinates. The backend maps those coordinates to the captured image's physical pixel dimensions, which preserves correctness on HiDPI and mixed-DPI layouts.
+3. All overlays share one global logical selection. The backend intersects it with every output, maps each piece to physical pixels, and composes one result, preserving correctness across output boundaries and mixed-DPI layouts.
 4. When screencopy is unavailable, the XDG Screenshot portal returns a compositor-authorized image URI.
 
 The application never reads arbitrary windows through X11 compatibility APIs.
@@ -15,8 +15,10 @@ The application never reads arbitrary windows through X11 compatibility APIs.
 
 | Surface | Wayland role | Reason |
 |---|---|---|
-| Editor/settings | `xdg_toplevel` | Normal task-switching, sizing, and desktop behavior |
+| Editor | layer-shell `top`, unanchored | Centered on the active/captured output, independent of compositor tiling and window rules |
+| Settings | `xdg_toplevel` | Normal task-switching, sizing, and desktop behavior |
 | Area selector | layer-shell `overlay`, all edges | Exactly one frozen input surface per output |
+| Quick thumbnail | layer-shell `overlay`, bottom-right | Lightweight post-capture actions on the captured output |
 | Scrolling controller | layer-shell `overlay`, bottom-right | Remains reachable while the underlying app scrolls |
 | Pinned reference | layer-shell `overlay`, top-right | Reliable above-normal/fullscreen placement |
 

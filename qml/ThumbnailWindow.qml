@@ -5,30 +5,38 @@ import "components"
 
 Window {
     id: root
+    objectName: "shotterThumbnail"
     property url source
-    width: 230
-    height: 190
+    width: 258
+    height: 210
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
     Rectangle {
         anchors.fill: parent
-        radius: 12
-        color: "#f4f5f5"
-        border.color: "#33000000"
+        radius: 15
+        color: "#fbfbfa"
+        border.color: "#38000000"
+        ToolbarIcon {
+            anchors.top: parent.top
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.topMargin: 3
+            name: "preview-grip"
+        }
         Image {
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
-            height: 132
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 9 }
+            anchors.topMargin: 14
+            height: 158
             source: root.source
             fillMode: Image.PreserveAspectFit
         }
         RowLayout {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 8 }
-            spacing: 2
-            ToolButton { text: "✎"; toolTip: "Edit"; onClicked: { controller.setEditorVisible(true); root.hide() } }
-            ToolButton { text: "▣"; toolTip: "Copy"; onClicked: controller.copyCurrent() }
-            ToolButton { text: "▤"; toolTip: "Save"; onClicked: controller.saveCurrent() }
-            ToolButton { text: "⌁"; toolTip: "OCR / QR"; onClicked: controller.recognizeText() }
-            ToolButton { text: "⌖"; toolTip: "Pin"; onClicked: controller.pinCurrent() }
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 6 }
+            spacing: 4
+            ToolButton { iconName:"edit"; toolTip:"Edit"; onClicked:{ controller.reopenEditor(); root.hide() } }
+            ToolButton { iconName:"copy"; toolTip:"Copy"; onClicked:{ controller.copyCurrent(); root.hide() } }
+            ToolButton { iconName:"save"; toolTip:"Save"; onClicked:{ controller.saveCurrent(); root.hide() } }
+            ToolButton { iconName:"ocr"; toolTip:"OCR / QR"; onClicked:controller.recognizeText() }
+            ToolButton { iconName:"pin"; toolTip:"Pin"; onClicked:{ controller.pinCurrent(); root.hide() } }
         }
     }
 }

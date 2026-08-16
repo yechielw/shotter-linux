@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import "components"
 
 Item {
     id: root
+    HoverHandler { id: hover }
     Rectangle {
         anchors.fill: parent
         radius: 10
@@ -23,17 +25,19 @@ Item {
             anchors.right: parent.right
             anchors.margins: 5
             spacing: 2
+            opacity: hover.hovered ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration:120 } }
             ToolButton {
-                text: "✎"
+                iconName: "edit"
                 implicitWidth: 24; implicitHeight: 22
-                onClicked: { controller.setEditorVisible(true); controller.openFile() }
-                ToolTip.visible: hovered; ToolTip.text: "Edit"
+                toolTip: "Edit"
+                onClicked: controller.openPath(pinPath)
             }
             ToolButton {
-                text: "×"
+                iconName: "close"
                 implicitWidth: 24; implicitHeight: 22
                 onClicked: root.Window.window.close()
-                ToolTip.visible: hovered; ToolTip.text: "Close"
+                toolTip: "Close"
             }
         }
         MouseArea {
@@ -47,6 +51,7 @@ Item {
             onPositionChanged: mouse => {
                 if (pressed) controller.movePin(root.Window.window, mouse.x - previous.x, mouse.y - previous.y)
             }
+            onWheel: wheel => controller.resizePin(root.Window.window, wheel.angleDelta.y > 0 ? 1.08 : 1/1.08)
         }
     }
 }

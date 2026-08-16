@@ -59,25 +59,33 @@ public:
     Q_INVOKABLE void openFile();
     Q_INVOKABLE void openPath(const QString &pathOrUrl);
     Q_INVOKABLE void loadClipboard();
+    Q_INVOKABLE void reopenEditor();
     Q_INVOKABLE void copyCurrent();
     Q_INVOKABLE void saveCurrent();
     Q_INVOKABLE void saveAs();
     Q_INVOKABLE void pinCurrent();
     Q_INVOKABLE void exportItem(QObject *item, const QString &action);
+    Q_INVOKABLE void exportRegion(QObject *item, qreal x, qreal y, qreal width, qreal height, const QString &action = QStringLiteral("copy"));
     Q_INVOKABLE void cropCurrent(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight);
     Q_INVOKABLE void pixelate(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight, int blockSize = 10);
     Q_INVOKABLE void erase(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight);
     Q_INVOKABLE void resizeImage(int width, int height);
     Q_INVOKABLE void applyBackdrop(const QString &firstColor, const QString &secondColor, int padding, int radius, int shadow);
     Q_INVOKABLE QString pixelColor(qreal x, qreal y, qreal displayWidth, qreal displayHeight) const;
+    Q_INVOKABLE QString copyPixelColor(qreal x, qreal y, qreal displayWidth, qreal displayHeight);
+    Q_INVOKABLE QString copyDarkestColor(qreal x, qreal y, qreal displayWidth, qreal displayHeight);
+    Q_INVOKABLE QString copyAverageColor(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight);
+    Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void recognizeText();
     Q_INVOKABLE void recognizeQr();
     Q_INVOKABLE void uploadCurrent();
     Q_INVOKABLE QVariant setting(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
+    Q_INVOKABLE void previewArea(const QString &screenName, qreal x, qreal y, qreal width, qreal height);
     Q_INVOKABLE void completeArea(const QString &screenName, qreal x, qreal y, qreal width, qreal height, qreal viewWidth, qreal viewHeight);
     Q_INVOKABLE void cancelArea();
     Q_INVOKABLE void movePin(QObject *window, int dx, int dy);
+    Q_INVOKABLE void resizePin(QObject *window, qreal factor);
 
 signals:
     void currentImageChanged();
@@ -90,6 +98,7 @@ signals:
     void imageReady();
     void thumbnailRequested(const QUrl &source);
     void focusEditorRequested();
+    void editorScreenRequested(const QString &screenName);
 
 private slots:
     void portalResponse(uint response, const QVariantMap &results);
@@ -99,6 +108,7 @@ private:
         QString screenName;
         QString filePath;
         QSize logicalSize;
+        QRect logicalGeometry;
     };
 
     QString newCapturePath(const QString &suffix = QStringLiteral("png")) const;
@@ -115,7 +125,12 @@ private:
     QString saveImage(const QImage &image, bool chooseName);
     void createPin(const QString &path);
     QRect mapDisplayRect(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight, const QImage &image) const;
+    QImage composeArea(const QRectF &globalRect) const;
     QImage currentImageData() const;
+    QString formattedColor(const QColor &color) const;
+    QScreen *activeScreen() const;
+    QScreen *screenByName(const QString &screenName) const;
+    void showEditorOnScreen(const QString &screenName = {});
 
     QUrl m_currentImage;
     QSize m_imageSize;
@@ -139,4 +154,5 @@ private:
     bool m_appendAfterCapture = false;
     QString m_appendBase;
     QString m_portalRequestPath;
+    QString m_pendingEditorScreenName;
 };

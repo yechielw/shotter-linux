@@ -8,11 +8,11 @@ This matrix tracks the public Shottr 1.9.1 site, start guide, documentation, and
 | Any-window capture | Implemented | Native layer-shell `slurp -w` picker |
 | Multi-monitor and mixed DPI | Implemented | Per-`QScreen` capture and layer surface |
 | Frozen custom area selector | Implemented | Per-output frozen bitmap, guides, dimensions |
-| Quick thumbnail | Implemented | Copy/save/edit/OCR/pin actions |
-| Crop and pixel-accurate selection | Implemented | Source-coordinate selection and keyboard crop |
-| Arrow, line, rectangle, oval, text | Implemented | Editable vector render model |
+| Quick thumbnail | Implemented | Layer-shell preview with copy/save/edit/OCR/pin actions |
+| Crop and pixel-accurate selection | Implemented | Resizable/movable source-coordinate selection, keyboard nudge/resize and crop |
+| Arrow, line, rectangle, oval, text | Implemented | Reselectable/movable vector render model with live style editing and original outline/translucent/opaque/hand-drawn modes |
 | Freehand, highlighter, spotlight, counter | Implemented | Vector Canvas tools |
-| Ruler and color picker | Implemented | Physical pixels and hex sampling |
+| Ruler and color picker | Implemented | Pixel, darkest-near-pointer and average-selection sampling; HEX/RGB/HSL output |
 | Pixelate and erase | Implemented | Destructive `QImage` operations |
 | Beautiful backgrounds | Implemented | Two-color gradient, padding, corners, shadow |
 | Resize | Implemented | Arbitrary high-quality raster resize |
@@ -25,7 +25,7 @@ This matrix tracks the public Shottr 1.9.1 site, start guide, documentation, and
 | Tray menu, settings, CLI and URL actions | Implemented | Qt tray and `shotter://` handler |
 | Curved / hand-drawn arrow style | Implemented | Quadratic arrow path and style toggle |
 | Object snapping | Partial | Setting and UI present; geometry snapping is next |
-| Magnifier annotation | Partial | Callout geometry is present; sampled 2× raster fill is next |
+| Magnifier annotation | Implemented | Circular 2× sampled raster callout with configurable outline |
 | Image overlays / before-after GIF | Partial | Side-by-side composition exists; draggable overlay/GIF export is next |
 | Automatic scrolling input | Not implemented | Requires XDG RemoteDesktop/libei consent; manual flow avoids input injection |
 | Smart monotone selection / text-only erase | Not implemented | Planned image-segmentation work |

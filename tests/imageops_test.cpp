@@ -14,6 +14,8 @@ private slots:
     void cropMapsDisplayCoordinates();
     void pixelateKeepsDimensions();
     void backdropAddsPadding();
+    void colorCopyUsesTextClipboard();
+    void precisionColorSampling();
 };
 
 void ImageOpsTest::cropMapsDisplayCoordinates()
@@ -49,6 +51,29 @@ void ImageOpsTest::backdropAddsPadding()
     controller.loadClipboard();
     controller.applyBackdrop(QStringLiteral("#ff0000"), QStringLiteral("#0000ff"), 20, 8, 0);
     QCOMPARE(controller.imageSize(), QSize(140, 90));
+}
+
+void ImageOpsTest::colorCopyUsesTextClipboard()
+{
+    AppController controller;
+    controller.copyText(QStringLiteral("#12ABEF"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("#12ABEF"));
+}
+
+void ImageOpsTest::precisionColorSampling()
+{
+    QImage source(2, 1, QImage::Format_ARGB32);
+    source.setPixelColor(0, 0, Qt::red);
+    source.setPixelColor(1, 0, Qt::blue);
+    QGuiApplication::clipboard()->setImage(source);
+    AppController controller;
+    controller.loadClipboard();
+    controller.setSetting(QStringLiteral("color/format"), QStringLiteral("RGB"));
+    QCOMPARE(controller.copyDarkestColor(0, 0, 2, 1), QStringLiteral("#0000FF"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("rgb(0, 0, 255)"));
+    QCOMPARE(controller.copyAverageColor(0, 0, 2, 1, 2, 1), QStringLiteral("#7F007F"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("rgb(127, 0, 127)"));
+    controller.setSetting(QStringLiteral("color/format"), QStringLiteral("HEX"));
 }
 
 QTEST_MAIN(ImageOpsTest)

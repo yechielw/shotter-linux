@@ -6,15 +6,15 @@ The project is intentionally named **Shotter** to distinguish this independent L
 
 ## What works
 
-- Full-desktop capture through the Wayland screencopy protocol, with the secure XDG Screenshot portal as a cross-desktop fallback.
+- Active-output capture through the Wayland screencopy protocol, with the secure XDG Screenshot portal as a cross-desktop fallback. The editor follows the pointer/captured output.
 - Frozen area selection with one `wlr-layer-shell` overlay per monitor. Mixed scale factors and monitor placement stay compositor-owned.
 - Full screen, area, repeat-area, delayed, and interactive window capture.
 - A compact Shottr-style editor with crop/select, arrow, line, rectangle, oval, text, freehand, highlighter, spotlight, counter, ruler, color picker, pixelation, background-aware erase, and magnifier callout tools.
-- Vector annotation undo/redo, selectable colors, line weights, filled shapes, curved hand-drawn arrows, zooming, panning, and pixel measurements.
+- Reselectable and movable vector annotations, undo/redo, live color/weight/style editing, outline/translucent/opaque/hand-drawn shape treatments, curved hand-drawn arrows, real 2× magnifier callouts, zooming, panning, and pixel measurements.
 - Real image crop, resize, pixelation, erase, gradient backdrop, rounded corners, and shadow rendering.
 - Multi-capture side-by-side composition.
 - Manual scrolling capture with automatic overlap detection and stitching.
-- OCR through Tesseract, QR decoding through zbar, and pixel color sampling.
+- OCR through Tesseract, QR decoding through zbar, pixel/text/average color sampling, and HEX/RGB/HSL clipboard formats.
 - Copy, automatic or explicit save, Save As, PNG/JPEG/WebP export, quick thumbnail, and drag-free pinned references.
 - Pinned references use layer-shell's overlay layer, so they can stay over regular and fullscreen windows on supporting compositors.
 - S3-compatible uploads using AWS SigV4 (AWS S3, Cloudflare R2, Backblaze, MinIO, Yandex, and compatible endpoints).
@@ -65,7 +65,7 @@ Shotter first uses `grim`, which talks directly to the compositor's screencopy p
 
 If screencopy is not exposed, Shotter asks `org.freedesktop.portal.Screenshot` for a compositor-approved capture. The portal path works on desktops such as KDE Plasma and GNOME, but the desktop may show its own security picker. That is a Wayland security boundary, not something an application can bypass.
 
-Layer-shell is used only where its semantics are valuable: per-output capture overlays, scrolling controls, and pinned references. The editor remains a regular application window.
+On Wayland, the editor is an unanchored top-layer surface, so it floats independently of compositor tiling and window rules without reserving desktop space. Per-output capture overlays, scrolling controls, and pinned references also use layer-shell with roles appropriate to each surface.
 
 ## Current parity boundary
 
@@ -73,4 +73,4 @@ This repository provides the complete native architecture and the core daily Sho
 
 ## License and attribution
 
-Shotter is an independent GPL-3.0-or-later project. It is not affiliated with or endorsed by Shottr. No Shottr code, icons, or bundled assets are included.
+Shotter is an independent GPL-3.0-or-later project. It is not affiliated with or endorsed by Shottr. No Shottr code is included. The functional UI glyphs under `qml/assets/icons` came from the user-supplied Shottr 1.9.1 DMG and are excluded from the source-code license; Shottr branding, application icons, and onboarding artwork are not bundled. See [qml/assets/README.md](qml/assets/README.md).

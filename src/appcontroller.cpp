@@ -4,6 +4,7 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDateTime>
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -32,6 +33,8 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 
 namespace {
 constexpr auto kPortalService = "org.freedesktop.portal.Desktop";
@@ -100,6 +103,34 @@ void AppController::setEditorVisible(bool visible)
 
 void AppController::setTrayIcon(QSystemTrayIcon *tray) { m_tray = tray; }
 
+QScreen *AppController::activeScreen() const
+{
+    if (QScreen *screen = QGuiApplication::screenAt(QCursor::pos()))
+        return screen;
+    return QGuiApplication::primaryScreen();
+}
+
+QScreen *AppController::screenByName(const QString &screenName) const
+{
+    for (QScreen *screen : QGuiApplication::screens()) {
+        if (screen->name() == screenName)
+            return screen;
+    }
+    return nullptr;
+}
+
+void AppController::showEditorOnScreen(const QString &screenName)
+{
+    QScreen *screen = screenByName(screenName);
+    if (!screen)
+        screen = activeScreen();
+    if (screen)
+        emit editorScreenRequested(screen->name());
+    setEditorVisible(true);
+    emit focusEditorRequested();
+    m_pendingEditorScreenName.clear();
+}
+
 QString AppController::newCapturePath(const QString &suffix) const
 {
     return m_cacheDir + QStringLiteral("/capture-")
@@ -142,11 +173,14 @@ bool AppController::captureWithGrim(const QStringList &arguments, const QString 
 
 void AppController::captureScreen()
 {
+    QScreen *screen = activeScreen();
+    m_pendingEditorScreenName = screen ? screen->name() : QString();
     setBusy(true);
     setEditorVisible(false);
-    QTimer::singleShot(140, this, [this] {
+    QTimer::singleShot(140, this, [this, screen] {
         const QString path = newCapturePath();
-        if (captureWithGrim({}, path)) {
+        const QStringList arguments = screen ? QStringList{QStringLiteral("-o"), screen->name()} : QStringList{};
+        if (captureWithGrim(arguments, path)) {
             loadImage(path);
             setBusy(false);
             return;
@@ -176,7 +210,7 @@ void AppController::startAreaOverlays()
         const QString path = newCapturePath();
         if (!captureWithGrim({QStringLiteral("-o"), screen->name()}, path))
             continue;
-        m_screenCaptures.push_back({screen->name(), path, screen->geometry().size()});
+        m_screenCaptures.push_back({screen->name(), path, screen->geometry().size(), screen->geometry()});
 
         auto *view = new QQuickView;
         view->setColor(Qt::transparent);
@@ -185,6 +219,8 @@ void AppController::startAreaOverlays()
         view->rootContext()->setContextProperty(QStringLiteral("controller"), this);
         view->rootContext()->setContextProperty(QStringLiteral("captureSource"), QUrl::fromLocalFile(path));
         view->rootContext()->setContextProperty(QStringLiteral("captureScreenName"), screen->name());
+        view->rootContext()->setContextProperty(QStringLiteral("captureScreenX"), screen->geometry().x());
+        view->rootContext()->setContextProperty(QStringLiteral("captureScreenY"), screen->geometry().y());
         view->setSource(QUrl(QStringLiteral("qrc:/qt/qml/Shotter/qml/CaptureOverlay.qml")));
 
         if (QGuiApplication::platformName().contains(QStringLiteral("wayland"))) {
@@ -228,22 +264,91 @@ void AppController::completeArea(const QString &screenName, qreal x, qreal y, qr
         cancelArea();
         return;
     }
-    QImage image(it->filePath);
-    const QRect crop = mapDisplayRect(x, y, width, height, viewWidth, viewHeight, image);
-    m_lastArea = QRectF(x / viewWidth, y / viewHeight, width / viewWidth, height / viewHeight);
+    Q_UNUSED(viewWidth)
+    Q_UNUSED(viewHeight)
+    const QRectF globalSelection(it->logicalGeometry.x() + x, it->logicalGeometry.y() + y, width, height);
+    const QRectF normalized = globalSelection.normalized();
+    const QImage selected = composeArea(normalized);
+    m_lastArea = normalized;
     m_lastAreaScreen = screenName;
+    QScreen *editorScreen = QGuiApplication::screenAt(normalized.center().toPoint());
+    const QString editorScreenName = editorScreen ? editorScreen->name() : screenName;
+    emit editorScreenRequested(editorScreenName);
     closeAreaOverlays();
-    if (crop.isEmpty()) {
+    if (selected.isNull()) {
         setStatus(tr("Selection was too small"));
         return;
     }
-    setImage(image.copy(crop));
+    setImage(selected);
     if (thumbnailAfterArea())
         emit thumbnailRequested(m_currentImage);
     else {
-        setEditorVisible(true);
-        emit focusEditorRequested();
+        showEditorOnScreen(editorScreenName);
     }
+}
+
+void AppController::previewArea(const QString &screenName, qreal x, qreal y, qreal width, qreal height)
+{
+    const auto it = std::find_if(m_screenCaptures.cbegin(), m_screenCaptures.cend(), [&screenName](const ScreenCapture &capture) {
+        return capture.screenName == screenName;
+    });
+    if (it == m_screenCaptures.cend())
+        return;
+    const QRectF global = QRectF(it->logicalGeometry.x() + x, it->logicalGeometry.y() + y, width, height).normalized();
+    for (QQuickView *view : std::as_const(m_overlays)) {
+        if (!view || !view->rootObject())
+            continue;
+        view->rootObject()->setProperty("globalSelection", global);
+        view->rootObject()->setProperty("captureDragging", true);
+    }
+}
+
+QImage AppController::composeArea(const QRectF &globalRect) const
+{
+    if (globalRect.width() < 1 || globalRect.height() < 1)
+        return {};
+    qreal outputScale = 1.0;
+    bool intersectsOutput = false;
+    for (const ScreenCapture &capture : m_screenCaptures) {
+        if (!globalRect.intersects(capture.logicalGeometry))
+            continue;
+        const QImage image(capture.filePath);
+        if (image.isNull() || capture.logicalGeometry.width() < 1 || capture.logicalGeometry.height() < 1)
+            continue;
+        intersectsOutput = true;
+        outputScale = std::max(outputScale, std::max(qreal(image.width()) / capture.logicalGeometry.width(),
+                                                     qreal(image.height()) / capture.logicalGeometry.height()));
+    }
+    if (!intersectsOutput)
+        return {};
+
+    const QSize resultSize(std::max(1, qCeil(globalRect.width() * outputScale)),
+                           std::max(1, qCeil(globalRect.height() * outputScale)));
+    QImage result(resultSize, QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    for (const ScreenCapture &capture : m_screenCaptures) {
+        const QRectF intersection = globalRect.intersected(capture.logicalGeometry);
+        if (intersection.isEmpty())
+            continue;
+        const QImage image(capture.filePath);
+        if (image.isNull())
+            continue;
+        const qreal sourceScaleX = qreal(image.width()) / capture.logicalGeometry.width();
+        const qreal sourceScaleY = qreal(image.height()) / capture.logicalGeometry.height();
+        const QRectF sourceRect((intersection.x() - capture.logicalGeometry.x()) * sourceScaleX,
+                                (intersection.y() - capture.logicalGeometry.y()) * sourceScaleY,
+                                intersection.width() * sourceScaleX,
+                                intersection.height() * sourceScaleY);
+        const QRectF targetRect((intersection.x() - globalRect.x()) * outputScale,
+                                (intersection.y() - globalRect.y()) * outputScale,
+                                intersection.width() * outputScale,
+                                intersection.height() * outputScale);
+        painter.drawImage(targetRect, image, sourceRect);
+    }
+    painter.end();
+    return result;
 }
 
 void AppController::cancelArea()
@@ -265,32 +370,27 @@ void AppController::closeAreaOverlays()
 
 void AppController::repeatArea()
 {
-    if (m_lastArea.isEmpty() || m_lastAreaScreen.isEmpty()) {
-        captureArea();
-        return;
-    }
-    QScreen *screen = nullptr;
-    for (QScreen *candidate : QGuiApplication::screens())
-        if (candidate->name() == m_lastAreaScreen)
-            screen = candidate;
-    if (!screen) {
+    if (m_lastArea.isEmpty()) {
         captureArea();
         return;
     }
     setEditorVisible(false);
-    QTimer::singleShot(140, this, [this, screen] {
-        const QString path = newCapturePath();
-        if (!captureWithGrim({QStringLiteral("-o"), screen->name()}, path)) {
+    QTimer::singleShot(140, this, [this] {
+        m_screenCaptures.clear();
+        for (QScreen *screen : QGuiApplication::screens()) {
+            const QString path = newCapturePath();
+            if (captureWithGrim({QStringLiteral("-o"), screen->name()}, path))
+                m_screenCaptures.push_back({screen->name(), path, screen->geometry().size(), screen->geometry()});
+        }
+        const QImage selected = composeArea(m_lastArea);
+        m_screenCaptures.clear();
+        if (selected.isNull()) {
             captureArea();
             return;
         }
-        QImage image(path);
-        const QRectF normalized = m_lastArea;
-        const QRect crop(qRound(normalized.x() * image.width()), qRound(normalized.y() * image.height()),
-                         qRound(normalized.width() * image.width()), qRound(normalized.height() * image.height()));
-        setImage(image.copy(crop.intersected(image.rect())));
-        setEditorVisible(true);
-        emit focusEditorRequested();
+        setImage(selected);
+        QScreen *screen = QGuiApplication::screenAt(m_lastArea.center().toPoint());
+        showEditorOnScreen(screen ? screen->name() : m_lastAreaScreen);
     });
 }
 
@@ -307,7 +407,16 @@ void AppController::captureWindow()
     if (!runProcess(slurp, {QStringLiteral("-w"), QStringLiteral("-f"), QStringLiteral("%g")}, &geometry))
         return;
     const QString path = newCapturePath();
-    if (captureWithGrim({QStringLiteral("-g"), QString::fromUtf8(geometry).trimmed()}, path))
+    const QString selectedGeometry = QString::fromUtf8(geometry).trimmed();
+    const QRegularExpression geometryPattern(QStringLiteral(R"(([-+]?\d+)\s*,\s*([-+]?\d+)\s+(\d+)\s*x\s*(\d+))"));
+    const QRegularExpressionMatch match = geometryPattern.match(selectedGeometry);
+    if (match.hasMatch()) {
+        const QRect rect(match.captured(1).toInt(), match.captured(2).toInt(),
+                         match.captured(3).toInt(), match.captured(4).toInt());
+        if (QScreen *screen = QGuiApplication::screenAt(rect.center()))
+            m_pendingEditorScreenName = screen->name();
+    }
+    if (captureWithGrim({QStringLiteral("-g"), selectedGeometry}, path))
         loadImage(path);
 }
 
@@ -398,8 +507,7 @@ void AppController::loadImage(const QString &path, bool fromArea)
     if (m_settings.value(QStringLiteral("capture/autoSave"), false).toBool())
         saveCurrent();
     if (!fromArea || !thumbnailAfterArea()) {
-        setEditorVisible(true);
-        emit focusEditorRequested();
+        showEditorOnScreen(m_pendingEditorScreenName);
     }
     setStatus(tr("Captured %1 × %2 px").arg(m_imageSize.width()).arg(m_imageSize.height()));
 }
@@ -446,8 +554,12 @@ void AppController::loadClipboard()
         return;
     }
     setImage(image);
-    setEditorVisible(true);
-    emit focusEditorRequested();
+    showEditorOnScreen();
+}
+
+void AppController::reopenEditor()
+{
+    showEditorOnScreen();
 }
 
 void AppController::copyCurrent()
@@ -499,15 +611,36 @@ void AppController::exportItem(QObject *object, const QString &action)
     });
 }
 
+void AppController::exportRegion(QObject *object, qreal x, qreal y, qreal width, qreal height, const QString &action)
+{
+    auto *item = qobject_cast<QQuickItem *>(object);
+    if (!item || width < 1 || height < 1) {
+        setStatus(tr("Nothing is selected"));
+        return;
+    }
+    const auto result = item->grabToImage();
+    connect(result.data(), &QQuickItemGrabResult::ready, this, [this, result, x, y, width, height, action] {
+        const QImage image = result->image();
+        const QRect crop(qRound(x), qRound(y), qRound(width), qRound(height));
+        finishExport(image.copy(crop.normalized().intersected(image.rect())), action);
+    });
+}
+
 void AppController::finishExport(const QImage &image, const QString &action)
 {
     if (action == QStringLiteral("copy")) {
         QGuiApplication::clipboard()->setImage(image);
         setStatus(tr("Image copied to the clipboard"));
+        if (!m_settings.value(QStringLiteral("editor/keepOpenAfterExport"), false).toBool())
+            setEditorVisible(false);
     } else if (action == QStringLiteral("save")) {
-        saveImage(image, false);
+        if (!saveImage(image, false).isEmpty()
+            && !m_settings.value(QStringLiteral("editor/keepOpenAfterExport"), false).toBool())
+            setEditorVisible(false);
     } else if (action == QStringLiteral("saveAs")) {
-        saveImage(image, true);
+        if (!saveImage(image, true).isEmpty()
+            && !m_settings.value(QStringLiteral("editor/keepOpenAfterExport"), false).toBool())
+            setEditorVisible(false);
     } else if (action == QStringLiteral("pin")) {
         const QString path = newCapturePath();
         image.save(path, "PNG");
@@ -633,6 +766,74 @@ QString AppController::pixelColor(qreal x, qreal y, qreal displayWidth, qreal di
     return image.pixelColor(px, py).name(QColor::HexRgb).toUpper();
 }
 
+QString AppController::copyPixelColor(qreal x, qreal y, qreal displayWidth, qreal displayHeight)
+{
+    const QString hex = pixelColor(x, y, displayWidth, displayHeight);
+    copyText(formattedColor(QColor(hex)));
+    return hex;
+}
+
+QString AppController::formattedColor(const QColor &color) const
+{
+    const QString format = m_settings.value(QStringLiteral("color/format"), QStringLiteral("HEX")).toString();
+    if (format == QStringLiteral("RGB"))
+        return QStringLiteral("rgb(%1, %2, %3)").arg(color.red()).arg(color.green()).arg(color.blue());
+    if (format == QStringLiteral("HSL")) {
+        int hue=0, saturation=0, lightness=0;
+        color.getHsl(&hue,&saturation,&lightness);
+        return QStringLiteral("hsl(%1, %2%, %3%)").arg(std::max(0,hue))
+            .arg(qRound(saturation*100.0/255.0)).arg(qRound(lightness*100.0/255.0));
+    }
+    return color.name(QColor::HexRgb).toUpper();
+}
+
+QString AppController::copyDarkestColor(qreal x, qreal y, qreal displayWidth, qreal displayHeight)
+{
+    const QImage image = currentImageData();
+    if (image.isNull() || displayWidth <= 0 || displayHeight <= 0)
+        return QStringLiteral("#000000");
+    const int centerX = std::clamp(qRound(x*image.width()/displayWidth),0,image.width()-1);
+    const int centerY = std::clamp(qRound(y*image.height()/displayHeight),0,image.height()-1);
+    const int radiusX = std::max(1,qRound(10*image.width()/displayWidth));
+    const int radiusY = std::max(1,qRound(10*image.height()/displayHeight));
+    QColor darkest(Qt::white);
+    qreal darkestLuminance = 2.0;
+    for (int yy=std::max(0,centerY-radiusY); yy<=std::min(image.height()-1,centerY+radiusY); ++yy) {
+        for (int xx=std::max(0,centerX-radiusX); xx<=std::min(image.width()-1,centerX+radiusX); ++xx) {
+            const QColor candidate=image.pixelColor(xx,yy);
+            const qreal luminance=0.2126*candidate.redF()+0.7152*candidate.greenF()+0.0722*candidate.blueF();
+            if (luminance<darkestLuminance) { darkest=candidate; darkestLuminance=luminance; }
+        }
+    }
+    copyText(formattedColor(darkest));
+    return darkest.name(QColor::HexRgb).toUpper();
+}
+
+QString AppController::copyAverageColor(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight)
+{
+    const QImage image=currentImageData();
+    const QRect rect=mapDisplayRect(x,y,width,height,displayWidth,displayHeight,image);
+    if (rect.isEmpty()) return QStringLiteral("#000000");
+    quint64 red=0,green=0,blue=0,count=0;
+    const int stride=std::max(1,qRound(std::sqrt((rect.width()*rect.height())/40000.0)));
+    for (int yy=rect.top(); yy<=rect.bottom(); yy+=stride) {
+        for (int xx=rect.left(); xx<=rect.right(); xx+=stride) {
+            const QColor color=image.pixelColor(xx,yy); red+=color.red(); green+=color.green(); blue+=color.blue(); ++count;
+        }
+    }
+    const QColor average(int(red/count),int(green/count),int(blue/count));
+    copyText(formattedColor(average));
+    return average.name(QColor::HexRgb).toUpper();
+}
+
+void AppController::copyText(const QString &text)
+{
+    if (text.isEmpty())
+        return;
+    QGuiApplication::clipboard()->setText(text);
+    setStatus(tr("%1 copied to the clipboard").arg(text));
+}
+
 void AppController::recognizeText()
 {
     if (m_currentPath.isEmpty())
@@ -689,7 +890,7 @@ void AppController::startScrollingCapture()
         setStatus(tr("Manual scrolling capture requires the Wayland screencopy protocol"));
         return;
     }
-    QScreen *screen = QGuiApplication::primaryScreen();
+    QScreen *screen = activeScreen();
     if (!screen)
         return;
     m_scrollFrames.clear();
@@ -797,7 +998,7 @@ void AppController::finishScrollingCapture()
         m_scrollPanel = nullptr;
     }
     QImage stitched = m_scrollFrames.constFirst();
-    const int maxHeight = m_settings.value(QStringLiteral("scroll/maxHeight"), 20000).toInt();
+    const int maxHeight = std::clamp(m_settings.value(QStringLiteral("scroll/maxHeight"), 20000).toInt(), 2000, 400000);
     for (int index = 1; index < m_scrollFrames.size() && stitched.height() < maxHeight; ++index) {
         QImage next = m_scrollFrames.at(index);
         if (next.width() != stitched.width())
@@ -883,6 +1084,7 @@ void AppController::createPin(const QString &path)
     view->setResizeMode(QQuickView::SizeRootObjectToView);
     view->rootContext()->setContextProperty(QStringLiteral("controller"), this);
     view->rootContext()->setContextProperty(QStringLiteral("pinSource"), QUrl::fromLocalFile(path));
+    view->rootContext()->setContextProperty(QStringLiteral("pinPath"), path);
     view->rootContext()->setContextProperty(QStringLiteral("pinNaturalSize"), image.size());
     view->setSource(QUrl(QStringLiteral("qrc:/qt/qml/Shotter/qml/PinWindow.qml")));
     const QSize screenSize = QGuiApplication::primaryScreen()->availableGeometry().size();
@@ -925,6 +1127,19 @@ void AppController::movePin(QObject *object, int dx, int dy)
     } else {
         window->setPosition(window->position() + QPoint(dx, dy));
     }
+}
+
+void AppController::resizePin(QObject *object, qreal factor)
+{
+    auto *window = qobject_cast<QQuickWindow *>(object);
+    if (!window || factor <= 0)
+        return;
+    QSize size = window->size();
+    size.scale(QSize(std::clamp(qRound(size.width()*factor),160,1400),
+                     std::clamp(qRound(size.height()*factor),120,1000)), Qt::KeepAspectRatio);
+    window->resize(size);
+    if (QGuiApplication::platformName().contains(QStringLiteral("wayland")))
+        LayerShellQt::Window::get(window)->setDesiredSize(size);
 }
 
 void AppController::setStatus(const QString &message)

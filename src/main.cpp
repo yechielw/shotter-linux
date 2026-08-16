@@ -1,9 +1,12 @@
 #include "appcontroller.h"
 
+#include <LayerShellQt/Window>
+
 #include <QAction>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDebug>
+#include <QCursor>
 #include <QIcon>
 #include <QMenu>
 #include <QQmlApplicationEngine>
@@ -11,8 +14,12 @@
 #include <QQmlContext>
 #include <QQmlError>
 #include <QPainter>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QScreen>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <algorithm>
 #include <cstdio>
 
 static QIcon makeIcon()
@@ -37,6 +44,11 @@ int main(int argc, char *argv[])
 {
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    QFont applicationFont = app.font();
+    applicationFont.setFamilies({QStringLiteral("Inter"), QStringLiteral("Noto Sans"), QStringLiteral("sans-serif")});
+    applicationFont.setPointSizeF(10.5);
+    app.setFont(applicationFont);
     QCoreApplication::setOrganizationName(QStringLiteral("Shotter"));
     QCoreApplication::setApplicationName(QStringLiteral("Shotter"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
@@ -83,6 +95,72 @@ int main(int argc, char *argv[])
         return 1;
     }
     rootObject->setParent(&engine);
+    if (auto *editorWindow = qobject_cast<QQuickWindow *>(rootObject);
+        editorWindow && QGuiApplication::platformName().contains(QStringLiteral("wayland"))) {
+        QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        const QSize available = screen ? screen->availableGeometry().size() : QSize(1280, 800);
+        const QSize desired(std::min(1180, std::max(760, available.width() - 72)),
+                            std::min(760, std::max(480, available.height() - 72)));
+        editorWindow->resize(desired);
+        auto *layer = LayerShellQt::Window::get(editorWindow);
+        layer->setScreen(screen);
+        layer->setScope(QStringLiteral("shotter-editor"));
+        layer->setLayer(LayerShellQt::Window::LayerTop);
+        layer->setAnchors({});
+        layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        layer->setExclusiveZone(-1);
+        layer->setDesiredSize(desired);
+        layer->setCloseOnDismissed(false);
+        QObject::connect(&controller, &AppController::editorScreenRequested, editorWindow,
+                         [editorWindow, layer](const QString &screenName) {
+            QScreen *target = nullptr;
+            for (QScreen *candidate : QGuiApplication::screens()) {
+                if (candidate->name() == screenName) {
+                    target = candidate;
+                    break;
+                }
+            }
+            if (!target)
+                return;
+            const QSize available = target->availableGeometry().size();
+            const QSize desired(std::min(1180, std::max(760, available.width() - 72)),
+                                std::min(760, std::max(480, available.height() - 72)));
+            editorWindow->resize(desired);
+            layer->setScreen(target);
+            layer->setDesiredSize(desired);
+        });
+    }
+
+    if (auto *thumbnailWindow = rootObject->findChild<QQuickWindow *>(QStringLiteral("shotterThumbnail"));
+        thumbnailWindow && QGuiApplication::platformName().contains(QStringLiteral("wayland"))) {
+        QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        auto *layer = LayerShellQt::Window::get(thumbnailWindow);
+        layer->setScreen(screen);
+        layer->setScope(QStringLiteral("shotter-thumbnail"));
+        layer->setLayer(LayerShellQt::Window::LayerOverlay);
+        LayerShellQt::Window::Anchors anchors;
+        anchors.setFlag(LayerShellQt::Window::AnchorBottom);
+        anchors.setFlag(LayerShellQt::Window::AnchorRight);
+        layer->setAnchors(anchors);
+        layer->setMargins(QMargins(0, 0, 28, 28));
+        layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        layer->setExclusiveZone(-1);
+        layer->setDesiredSize(QSize(258, 210));
+        layer->setCloseOnDismissed(false);
+        QObject::connect(&controller, &AppController::editorScreenRequested, thumbnailWindow,
+                         [layer](const QString &screenName) {
+            for (QScreen *candidate : QGuiApplication::screens()) {
+                if (candidate->name() == screenName) {
+                    layer->setScreen(candidate);
+                    break;
+                }
+            }
+        });
+    }
 
     QSystemTrayIcon tray(makeIcon());
     tray.setToolTip(QStringLiteral("Shotter"));
@@ -92,7 +170,7 @@ int main(int argc, char *argv[])
         QObject::connect(action, &QAction::triggered, receiver, slot);
         return action;
     };
-    addAction(QObject::tr("Reopen Shotter"), &controller, [&controller] { controller.setEditorVisible(true); emit controller.focusEditorRequested(); });
+    addAction(QObject::tr("Reopen Shotter"), &controller, &AppController::reopenEditor);
     menu.addSeparator();
     addAction(QObject::tr("Capture Screen"), &controller, &AppController::captureScreen);
     addAction(QObject::tr("Capture Area"), &controller, &AppController::captureArea);

@@ -13,30 +13,46 @@ ApplicationWindow {
     visible: controller.editorVisible
     title: "Shotter"
     color: "#263f52"
+    background: Item {
+        Rectangle {
+            anchors.fill: parent
+            visible: controller.currentImage.toString().length === 0
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#29495f" }
+                GradientStop { position: 0.55; color: "#233f52" }
+                GradientStop { position: 1; color: "#1d3546" }
+            }
+        }
+        Rectangle { anchors.fill:parent; visible:controller.currentImage.toString().length>0; color:"#b9bcbd" }
+    }
     onClosing: close => { close.accepted = false; controller.editorVisible = false }
 
     property string activeTool: "select"
     property real zoomLevel: 0.75
-    property color activeColor: "#ff3b30"
+    property color activeColor: "#ff0c01"
     property real activeThickness: 5
     property bool fillShapes: false
+    property real fillOpacity: 1
     property bool handDrawn: false
+    readonly property bool narrowToolbar: width < 960
+    readonly property bool compactToolbar: width < 1120
+    readonly property int visibleToolCount: width >= 1460 ? tools.length : width >= 1120 ? 9 : width >= 900 ? 6 : 3
     property var tools: [
-        { id:"select", icon:"➤", tip:"Crop / Select (V)" },
-        { id:"arrow", icon:"➜", tip:"Arrow" },
-        { id:"text", icon:"T", tip:"Text" },
-        { id:"ruler", icon:"↔", tip:"Measure" },
-        { id:"rect", icon:"□", tip:"Rectangle" },
-        { id:"ellipse", icon:"○", tip:"Oval" },
-        { id:"freehand", icon:"✎", tip:"Freehand" },
-        { id:"highlight", icon:"▰", tip:"Highlighter" },
-        { id:"pixelate", icon:"▦", tip:"Pixelate / Blur (B)" },
-        { id:"erase", icon:"⌫", tip:"Erase object" },
-        { id:"spotlight", icon:"◉", tip:"Spotlight" },
-        { id:"counter", icon:"①", tip:"Step counter" },
-        { id:"magnifier", icon:"⌕", tip:"Magnifier" },
-        { id:"line", icon:"╱", tip:"Line" },
-        { id:"color", icon:"◈", tip:"Color picker (Tab)" }
+        { id:"select", icon:"select", tip:"Crop / Select (V)" },
+        { id:"arrow", icon:"arrow", tip:"Arrow" },
+        { id:"text", icon:"text", tip:"Text" },
+        { id:"ruler", icon:"ruler", tip:"Measure" },
+        { id:"rect", icon:"rect", tip:"Rectangle" },
+        { id:"ellipse", icon:"ellipse", tip:"Oval" },
+        { id:"freehand", icon:"freehand", tip:"Freehand" },
+        { id:"highlight", icon:"highlight", tip:"Highlighter" },
+        { id:"pixelate", icon:"pixelate", tip:"Pixelate / Blur (B)" },
+        { id:"erase", icon:"erase", tip:"Erase object" },
+        { id:"spotlight", icon:"spotlight", tip:"Spotlight" },
+        { id:"counter", icon:"counter", tip:"Step counter" },
+        { id:"magnifier", icon:"magnifier", tip:"Magnifier" },
+        { id:"line", icon:"line", tip:"Line" },
+        { id:"color", icon:"color", tip:"Color picker (Tab)" }
     ]
 
     menuBar: MenuBar {
@@ -45,37 +61,28 @@ ApplicationWindow {
     }
 
     header: Rectangle {
-        height: 64
-        color: "#fafafa"
-        border.color: "#18000000"
+        height: 52
+        color: "#f8f8f7"
+        border.color: "#160e1a20"
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            spacing: 3
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 2
 
-            Row {
-                spacing: 9
-                Layout.rightMargin: 12
-                Repeater {
-                    model: ["#ff5f57", "#dedede", "#28c840"]
-                    Rectangle { required property string modelData; width: 14; height: 14; radius: 7; color: modelData; anchors.verticalCenter: parent.verticalCenter }
-                }
-            }
-
-            ToolButton { text: "▣"; toolTip: "Copy (Ctrl+Shift+C)"; onClicked: editorCanvas.source.toString().length && controller.exportItem(editorCanvas, "copy") }
-            ToolButton { text: "▤"; toolTip: "Save (Ctrl+S)"; onClicked: editorCanvas.source.toString().length && controller.exportItem(editorCanvas, "save") }
-            ToolButton { text: "⌖"; toolTip: "Pin"; onClicked: editorCanvas.source.toString().length && controller.exportItem(editorCanvas, "pin") }
-            ToolButton { text: "☁"; toolTip: "Upload to S3"; onClicked: controller.uploadCurrent() }
-            ToolButton { text: "▥"; toolTip: "Add Capture"; onClicked: controller.appendCapture() }
+            ToolButton { iconName: "copy"; toolTip: "Copy (Ctrl+Shift+C)"; onClicked: editorCanvas.source.toString().length && controller.exportItem(editorCanvas, "copy") }
+            ToolButton { iconName: "save"; toolTip: "Save (Ctrl+S)"; onClicked: editorCanvas.source.toString().length && controller.exportItem(editorCanvas, "save") }
+            ToolButton { iconName: "pin"; toolTip: "Pin"; onClicked: editorCanvas.source.toString().length && controller.exportItem(editorCanvas, "pin") }
+            ToolButton { visible: !root.narrowToolbar; iconName: "upload"; toolTip: "Upload to S3"; onClicked: controller.uploadCurrent() }
+            ToolButton { visible: !root.narrowToolbar; iconName: "append"; toolTip: "Add Capture"; onClicked: controller.appendCapture() }
 
             Rectangle { Layout.leftMargin: 6; Layout.rightMargin: 6; width: 1; Layout.fillHeight: true; Layout.topMargin: 13; Layout.bottomMargin: 13; color: "#dedede" }
 
             Repeater {
-                model: root.width > 1050 ? root.tools : root.tools.slice(0, 8)
+                model: root.tools.slice(0, root.visibleToolCount)
                 ToolButton {
                     required property var modelData
-                    text: modelData.icon
+                    iconName: modelData.icon
                     toolTip: modelData.tip
                     selected: root.activeTool === modelData.id
                     onClicked: { root.activeTool = modelData.id; editorCanvas.forceActiveFocus() }
@@ -83,18 +90,18 @@ ApplicationWindow {
             }
 
             ToolButton {
-                visible: root.width <= 1050
-                text: "•••"
+                visible: root.visibleToolCount < root.tools.length
+                iconName: "more"
                 toolTip: "More tools"
                 onClicked: moreTools.open()
-                Menu {
+                ShotterMenu {
                     id: moreTools
                     y: parent.height
                     Repeater {
-                        model: root.tools.slice(8)
-                        MenuItem {
+                        model: root.tools.slice(root.visibleToolCount)
+                        ShotterMenuItem {
                             required property var modelData
-                            text: modelData.icon + "  " + modelData.tip
+                            text: modelData.tip
                             onTriggered: root.activeTool = modelData.id
                         }
                     }
@@ -104,60 +111,66 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
 
             Rectangle {
-                width: 116; height: 48; color: "transparent"
+                Layout.preferredWidth: root.compactToolbar ? 44 : 116
+                Layout.preferredHeight: 46
+                color: "transparent"
                 Row {
                     anchors.centerIn: parent; spacing: 8
-                    Rectangle { width: 26; height: 26; radius: 13; color: root.activeColor; border.color: "#25000000" }
+                    Rectangle { width: 25; height: 25; radius: 12.5; color: root.activeColor; border.color: "#30000000"; border.width: 1 }
                     Column {
-                        Text { text: root.activeColor.toString().toUpperCase(); color: "#303438"; font.pixelSize: 13 }
-                        Text { text: "Tab to copy"; color: "#8b8e91"; font.pixelSize: 11 }
+                        visible: !root.compactToolbar
+                        Text { text: root.activeColor.toString().toUpperCase(); color: "#282828"; font.pixelSize: 13 }
+                        Text { text: "Tab to copy"; color: "#747474"; font.pixelSize: 11 }
                     }
                 }
                 MouseArea { anchors.fill: parent; onClicked: colorPopup.open() }
             }
-            Rectangle { width: 1; height: 36; color: "#dedede" }
+            Rectangle { visible: !root.compactToolbar; width: 1; height: 34; color: "#dedede" }
             Rectangle {
+                visible: !root.compactToolbar
                 width: 116; height: 48; color: "transparent"
                 Column {
                     anchors.centerIn: parent
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: controller.imageSize.width + "×" + controller.imageSize.height + "px"; color: "#303438"; font.pixelSize: 13 }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Image size"; color: "#8b8e91"; font.pixelSize: 11 }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: controller.imageSize.width > 0 ? controller.imageSize.width + "×" + controller.imageSize.height + "px" : "No image"; color: "#282828"; font.pixelSize: 13 }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Image size"; color: "#747474"; font.pixelSize: 11 }
                 }
                 MouseArea { anchors.fill: parent; onClicked: resizePopup.open() }
             }
-            Rectangle { width: 1; height: 36; color: "#dedede" }
+            Rectangle { visible: !root.narrowToolbar; width: 1; height: 34; color: "#dedede" }
             Rectangle {
+                visible: !root.narrowToolbar
                 width: 72; height: 48; color: "transparent"
                 Column {
                     anchors.centerIn: parent
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(root.zoomLevel*100) + "%"; color: "#303438"; font.pixelSize: 13 }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Zoom"; color: "#8b8e91"; font.pixelSize: 11 }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Math.round(root.zoomLevel*100) + "%"; color: "#282828"; font.pixelSize: 13 }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Zoom"; color: "#747474"; font.pixelSize: 11 }
                 }
                 MouseArea { anchors.fill: parent; onClicked: root.zoomLevel = root.zoomLevel === 1 ? 0.75 : 1 }
             }
             ToolButton {
-                text: "☰"; toolTip: "Shotter menu"
+                iconName: "menu"; toolTip: "Shotter menu"
                 onClicked: appMenu.open()
-                Menu {
+                ShotterMenu {
                     id: appMenu
                     y: parent.height
-                    MenuItem { text: "Capture Screen"; onTriggered: controller.captureScreen() }
-                    MenuItem { text: "Capture Area"; onTriggered: controller.captureArea() }
-                    MenuItem { text: "Capture Any Window"; onTriggered: controller.captureWindow() }
-                    MenuItem { text: "Repeat Area Capture"; onTriggered: controller.repeatArea() }
+                    ShotterMenuItem { text: "Capture Screen"; onTriggered: controller.captureScreen() }
+                    ShotterMenuItem { text: "Capture Area"; onTriggered: controller.captureArea() }
+                    ShotterMenuItem { text: "Capture Any Window"; onTriggered: controller.captureWindow() }
+                    ShotterMenuItem { text: "Repeat Area Capture"; onTriggered: controller.repeatArea() }
                     MenuSeparator {}
-                    MenuItem { text: "Open File…"; onTriggered: controller.openFile() }
-                    MenuItem { text: "Load From Clipboard"; onTriggered: controller.loadClipboard() }
-                    MenuItem { text: "Recognize Text"; onTriggered: controller.recognizeText() }
-                    MenuItem { text: "Recognize QR"; onTriggered: controller.recognizeQr() }
-                    MenuItem { text: "Backdrop…"; onTriggered: backdropPopup.open() }
+                    ShotterMenuItem { text: "Open File…"; onTriggered: controller.openFile() }
+                    ShotterMenuItem { text: "Load From Clipboard"; onTriggered: controller.loadClipboard() }
+                    ShotterMenuItem { text: "Recognize Text"; onTriggered: controller.recognizeText() }
+                    ShotterMenuItem { text: "Recognize QR"; onTriggered: controller.recognizeQr() }
+                    ShotterMenuItem { text: "Backdrop…"; onTriggered: backdropPopup.open() }
                     MenuSeparator {}
-                    MenuItem { text: "Settings…"; onTriggered: controller.settingsVisible = true }
-                    MenuItem { text: "Hide Shotter"; onTriggered: controller.editorVisible = false }
-                    MenuItem { text: "Quit"; onTriggered: Qt.quit() }
+                    ShotterMenuItem { text: "Settings…"; onTriggered: controller.settingsVisible = true }
+                    ShotterMenuItem { text: "Hide Shotter"; onTriggered: controller.editorVisible = false }
+                    ShotterMenuItem { text: "Quit"; onTriggered: Qt.quit() }
                 }
             }
         }
+        Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: "#20000000" }
     }
 
     Flickable {
@@ -170,6 +183,19 @@ ApplicationWindow {
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
+        Rectangle {
+            visible: editorCanvas.visible
+            x: editorCanvas.x-7; y: editorCanvas.y-5
+            width: editorCanvas.width+14; height: editorCanvas.height+14
+            radius: 5; color: "#25000000"
+        }
+        Rectangle {
+            visible: editorCanvas.visible
+            x: editorCanvas.x-1; y: editorCanvas.y-1
+            width: editorCanvas.width+2; height: editorCanvas.height+2
+            color: "#f8f8f8"; border.color: "#35000000"
+        }
+
         AnnotationCanvas {
             id: editorCanvas
             x: Math.max(50, (viewport.width - width) / 2)
@@ -179,11 +205,27 @@ ApplicationWindow {
             drawColor: root.activeColor
             thickness: root.activeThickness
             fillShapes: root.fillShapes
+            fillOpacity: root.fillOpacity
             handDrawn: root.handDrawn
             zoom: root.zoomLevel
             visible: source.toString().length > 0
             onSampledColor: value => root.activeColor = value
             onMessage: value => localToast.message = value
+            onToolRequested: value => root.activeTool = value
+            onPanRequested: (dx,dy) => {
+                viewport.contentX=Math.max(0,Math.min(viewport.contentWidth-viewport.width,viewport.contentX-dx))
+                viewport.contentY=Math.max(0,Math.min(viewport.contentHeight-viewport.height,viewport.contentY-dy))
+            }
+            onZoomRequested: factor => root.zoomLevel=Math.max(0.05,Math.min(8,root.zoomLevel*factor))
+            onSelectedIndexChanged: {
+                const annotation = editorCanvas.selectedAnnotation
+                if (!annotation) return
+                if (annotation.color !== undefined) root.activeColor = annotation.color
+                if (annotation.width !== undefined) root.activeThickness = annotation.width
+                if (annotation.fill !== undefined) root.fillShapes = annotation.fill
+                if (annotation.fillOpacity !== undefined) root.fillOpacity = annotation.fillOpacity
+                if (annotation.hand !== undefined) root.handDrawn = annotation.hand
+            }
         }
 
         Rectangle {
@@ -223,40 +265,42 @@ ApplicationWindow {
 
     Rectangle {
         id: objectPanel
-        visible: controller.currentImage.toString().length > 0 && ["select","color","erase","pixelate"].indexOf(root.activeTool) < 0
+        visible: controller.currentImage.toString().length > 0
+                 && (editorCanvas.selectedIndex >= 0 || ["select","color","erase","pixelate"].indexOf(root.activeTool) < 0)
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.topMargin: 76
+        anchors.topMargin: 64
         anchors.rightMargin: 14
-        width: 420
-        height: 64
-        radius: 9
-        color: "#f5f8f8"
+        width: Math.min(390, root.width - 28)
+        height: 56
+        radius: 11
+        color: "#f9faf9"
         border.color: "#25000000"
         RowLayout {
-            anchors.fill: parent; anchors.margins: 10; spacing: 12
-            ToolButton { text: "‹"; toolTip: "Close properties"; onClicked: root.activeTool = "select" }
+            anchors.fill: parent; anchors.margins: 8; spacing: 9
+            ToolButton { iconName: "back"; iconSize: 20; toolTip: "Close properties"; onClicked: { editorCanvas.selectedIndex=-1; root.activeTool="select"; editorCanvas.forceActiveFocus() } }
             Rectangle { width: 30; height: 30; radius: 7; color: root.activeColor; border.color: "#40000000"; MouseArea { anchors.fill: parent; onClicked: colorPopup.open() } }
-            Slider { Layout.fillWidth: true; from: 1; to: 20; value: root.activeThickness; onMoved: root.activeThickness=value }
-            ToolButton { text: "□"; toolTip: "Outline"; selected: !root.fillShapes; onClicked: root.fillShapes=false }
-            ToolButton { text: "■"; toolTip: "Filled"; selected: root.fillShapes; onClicked: root.fillShapes=true }
-            ToolButton { text: "〰"; toolTip: "Hand-drawn style"; selected: root.handDrawn; onClicked: root.handDrawn=!root.handDrawn }
+            Slider { Layout.fillWidth: true; from: 1; to: 20; value: root.activeThickness; onMoved: { root.activeThickness=value; editorCanvas.updateSelected({width:value}) } }
+            ToolButton { iconName: "outline"; iconSize: 14; toolTip: "Outline"; selected: !root.fillShapes && !root.handDrawn; onClicked: { root.fillShapes=false; root.handDrawn=false; root.fillOpacity=1; editorCanvas.updateSelected({fill:false,hand:false,fillOpacity:1}) } }
+            ToolButton { iconName: "translucent"; iconSize: 14; toolTip: "Translucent fill"; selected: root.fillShapes && root.fillOpacity < 1; onClicked: { root.fillShapes=true; root.handDrawn=false; root.fillOpacity=.28; editorCanvas.updateSelected({fill:true,hand:false,fillOpacity:.28}) } }
+            ToolButton { iconName: "filled"; iconSize: 14; toolTip: "Opaque fill"; selected: root.fillShapes && root.fillOpacity >= 1; onClicked: { root.fillShapes=true; root.handDrawn=false; root.fillOpacity=1; editorCanvas.updateSelected({fill:true,hand:false,fillOpacity:1}) } }
+            ToolButton { iconName: "sketch"; iconSize: 14; toolTip: "Hand-drawn outline"; selected: root.handDrawn; onClicked: { root.fillShapes=false; root.handDrawn=true; root.fillOpacity=1; editorCanvas.updateSelected({fill:false,hand:true,fillOpacity:1}) } }
         }
     }
 
     Popup {
         id: colorPopup
-        x: Math.max(10, root.width - width - 180); y: 64
+        x: Math.max(10, root.width - width - 180); y: 58
         width: 260; height: 110; padding: 14
         background: Rectangle { radius: 10; color: "#f8f8f8"; border.color: "#26000000" }
         GridLayout {
             anchors.fill: parent; columns: 7; rowSpacing: 8; columnSpacing: 8
             Repeater {
-                model: ["#ff3b30","#ff9500","#ffcc00","#34c759","#00a6a6","#147df5","#5856d6","#af52de","#ff2d55","#ffffff","#c7c7cc","#636366","#1c1c1e","#23465e"]
+                model: ["#ff0c01","#ff9500","#ffcc00","#34c759","#00a6a6","#147df5","#5856d6","#af52de","#ff2d55","#ffffff","#c7c7cc","#636366","#1c1c1e","#23465e"]
                 Rectangle {
                     required property string modelData
-                    width: 26; height: 26; radius: 7; color: modelData; border.color: root.activeColor.toString()===modelData ? "#147df5" : "#44000000"; border.width: root.activeColor.toString()===modelData ? 3 : 1
-                    MouseArea { anchors.fill: parent; onClicked: { root.activeColor=modelData; colorPopup.close() } }
+                    width: 26; height: 26; radius: 7; color: modelData; border.color: root.activeColor.toString()===modelData ? "#ff0c01" : "#44000000"; border.width: root.activeColor.toString()===modelData ? 3 : 1
+                    MouseArea { anchors.fill: parent; onClicked: { root.activeColor=modelData; editorCanvas.updateSelected({color:modelData}); controller.copyText(modelData.toUpperCase()); localToast.message=modelData.toUpperCase()+" copied"; colorPopup.close() } }
                 }
             }
         }
@@ -286,9 +330,10 @@ ApplicationWindow {
 
     Popup {
         id: backdropPopup
-        anchors.centerIn: Overlay.overlay
-        width: 430; height: 330; modal: true; padding: 22
-        background: Rectangle { radius: 15; color: "#fafafa"; border.color: "#30000000" }
+        x: root.width-width-18; y: 64
+        width: 400; height: 338; modal: false; padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 13; color: "#fafafa"; border.color: "#30000000" }
         ColumnLayout {
             anchors.fill: parent; spacing: 10
             Text { text: "Beautiful Background"; font.pixelSize: 19; font.weight: Font.DemiBold }
@@ -347,6 +392,10 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "Ctrl+Shift+C"; onActivated: controller.exportItem(editorCanvas,"copy") }
+    Shortcut { sequence: "Ctrl+C"; enabled: editorCanvas.selection.width > 0; onActivated: editorCanvas.copySelection() }
+    Shortcut { sequence: "Tab"; enabled: controller.currentImage.toString().length > 0; onActivated: editorCanvas.copyHoveredColor() }
+    Shortcut { sequence: "Shift+Tab"; enabled: controller.currentImage.toString().length > 0; onActivated: editorCanvas.copyDarkestHoveredColor() }
+    Shortcut { sequence: "C"; enabled: editorCanvas.selection.width > 0; onActivated: editorCanvas.copyAverageSelectionColor() }
     Shortcut { sequences: [StandardKey.Save]; onActivated: controller.exportItem(editorCanvas,"save") }
     Shortcut { sequences: [StandardKey.SaveAs]; onActivated: controller.exportItem(editorCanvas,"saveAs") }
     Shortcut { sequences: [StandardKey.Open]; onActivated: controller.openFile() }

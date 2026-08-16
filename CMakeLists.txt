@@ -29,8 +29,47 @@ qt_add_qml_module(shotter
         qml/SettingsWindow.qml
         qml/ThumbnailWindow.qml
         qml/components/ShotterButton.qml
+        qml/components/ShotterMenu.qml
+        qml/components/ShotterMenuItem.qml
+        qml/components/ToolbarIcon.qml
         qml/components/ToolButton.qml
         qml/components/Toast.qml
+    RESOURCES
+        qml/assets/icons/append@2x.png
+        qml/assets/icons/arrow@2x.png
+        qml/assets/icons/back@2x.png
+        qml/assets/icons/close@2x.png
+        qml/assets/icons/copy@2x.png
+        qml/assets/icons/counter@2x.png
+        qml/assets/icons/edit@2x.png
+        qml/assets/icons/ellipse@2x.png
+        qml/assets/icons/erase@2x.png
+        qml/assets/icons/filled@2x.png
+        qml/assets/icons/freehand@2x.png
+        qml/assets/icons/highlight@2x.png
+        qml/assets/icons/line@2x.png
+        qml/assets/icons/magnifier@2x.png
+        qml/assets/icons/menu@2x.png
+        qml/assets/icons/more@2x.png
+        qml/assets/icons/ocr@2x.png
+        qml/assets/icons/outline@2x.png
+        qml/assets/icons/pin@2x.png
+        qml/assets/icons/pixelate@2x.png
+        qml/assets/icons/pref-about@2x.png
+        qml/assets/icons/pref-advanced@2x.png
+        qml/assets/icons/pref-general@2x.png
+        qml/assets/icons/pref-hotkeys@2x.png
+        qml/assets/icons/pref-upload@2x.png
+        qml/assets/icons/preview-grip@2x.png
+        qml/assets/icons/rect@2x.png
+        qml/assets/icons/ruler@2x.png
+        qml/assets/icons/save@2x.png
+        qml/assets/icons/select@2x.png
+        qml/assets/icons/sketch@2x.png
+        qml/assets/icons/spotlight@2x.png
+        qml/assets/icons/text@2x.png
+        qml/assets/icons/translucent@2x.png
+        qml/assets/icons/upload@2x.png
 )
 
 target_link_libraries(shotter PRIVATE
