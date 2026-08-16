@@ -1,0 +1,6 @@
+/build/
+/result
+/.cache/
+*.user
+*.qmlc
+*.jsc
