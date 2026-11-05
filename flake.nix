@@ -28,10 +28,11 @@
               filter = path: type:
                 let name = builtins.baseNameOf path;
                 in pkgs.lib.cleanSourceFilter path type
-                  && !(builtins.elem name [ "build" "result" ".git" ".cache" ]);
+                  && !(builtins.elem name [ "build" "result" ".git" ".cache" ".direnv" ])
+                  && !(pkgs.lib.hasSuffix ".dmg" name);
             };
 
-            extraNativeBuildInputs = with pkgs; [ cmake ninja pkg-config qt.wrapQtAppsHook ];
+            extraNativeBuildInputs = with pkgs; [ cmake ninja pkg-config dbus qt.wrapQtAppsHook ];
             extraBuildInputs = [
               qt.qtbase
               qt.qtdeclarative
@@ -43,6 +44,7 @@
             doCheck = true;
             preCheck = ''
               export QT_QPA_PLATFORM=offscreen
+              export QML_IMPORT_PATH=${qt.qtdeclarative}/lib/qt-6/qml
             '';
 
             postInstall = ''
@@ -71,6 +73,8 @@
               cmake-format
             ]);
             QT_QPA_PLATFORM = "wayland";
+            QML_IMPORT_PATH = "${qt.qtdeclarative}/lib/qt-6/qml";
+            QT_PLUGIN_PATH = pkgs.lib.makeSearchPath "lib/qt-6/plugins" [ qt.qtbase qt.qtdeclarative qt.qtwayland qt.qtsvg ];
           };
         };
     };

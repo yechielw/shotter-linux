@@ -3,17 +3,42 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "components"
 
-Window {
+ApplicationWindow {
     id: root
-    width: 720
-    height: 570
-    minimumWidth: 650
-    minimumHeight: 500
+    width: 640
+    height: 500
+    minimumWidth: 560
+    minimumHeight: 420
+    maximumWidth: 680
+    maximumHeight: 560
+    font.pixelSize: 12
+    palette.highlight: "#44677e"
+    palette.button: "#f7f7f7"
     title: "Shotter Settings"
     color: "#f8f8f8"
     onClosing: close => { close.accepted=false; controller.settingsVisible=false }
 
     property int tab: 0
+    function languageName(code) {
+        const names = {eng:"English", heb:"Hebrew", ara:"Arabic", deu:"German", fra:"French",
+            spa:"Spanish", ita:"Italian", por:"Portuguese", rus:"Russian", ukr:"Ukrainian",
+            chi_sim:"Chinese (simplified)", chi_tra:"Chinese (traditional)", jpn:"Japanese",
+            kor:"Korean", nld:"Dutch", pol:"Polish", tur:"Turkish", hin:"Hindi", fas:"Persian"}
+        return names[code] || code
+    }
+    component PreferenceLabel: Text { font.pixelSize: 12; color: "#30383d" }
+    component PreferenceCheckBox: CheckBox {
+        implicitHeight: 26
+        spacing: 8
+        font.pixelSize: 12
+        indicator: Rectangle {
+            x: 0; y: (parent.height-height)/2
+            width: 15; height: 15; radius: 3
+            color: parent.checked ? "#44677e" : "#ffffff"
+            border.color: parent.checked ? "#44677e" : "#aeb5ba"
+            PreferenceLabel { anchors.centerIn: parent; text: "✓"; font.pixelSize: 12; color: "white"; visible: parent.parent.checked }
+        }
+    }
     property var tabs: [
         {label:"General", icon:"pref-general"}, {label:"Hotkeys", icon:"pref-hotkeys"}, {label:"Uploading", icon:"pref-upload"}, {label:"Advanced", icon:"pref-advanced"}, {label:"About", icon:"pref-about"}
     ]
@@ -22,21 +47,21 @@ Window {
         anchors.fill: parent
         spacing: 0
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 104; color: "#fcfcfc"; border.color: "#16000000"
+            Layout.fillWidth: true; Layout.preferredHeight: 68; color: "#fcfcfc"; border.color: "#16000000"
             Row {
-                anchors.centerIn: parent; spacing: 22
+                anchors.centerIn: parent; spacing: 4
                 Repeater {
                     model: root.tabs
                     Item {
                         required property var modelData
                         required property int index
-                        width: 78; height: 78
+                        width: 80; height: 66
                         Column {
                             anchors.centerIn: parent; spacing: 4
-                            ToolbarIcon { anchors.horizontalCenter: parent.horizontalCenter; width:30; height:30; iconSize:30; name:modelData.icon; iconColor:root.tab===index ? "#ff0c01" : "#687078" }
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; font.pixelSize: 13; color: root.tab===index ? "#ff0c01" : "#73777a" }
+                            ToolbarIcon { anchors.horizontalCenter: parent.horizontalCenter; width:22; height:22; iconSize:22; name:modelData.icon; iconColor:root.tab===index ? "#29495b" : "#687078" }
+                            PreferenceLabel { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.label; font.pixelSize: 11; color: root.tab===index ? "#29495b" : "#73777a" }
                         }
-                        Rectangle { anchors.fill: parent; radius: 10; z:-1; color: root.tab===index ? "#fff0ee" : "transparent" }
+                        Rectangle { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 2; color: "#44677e"; visible: root.tab===index }
                         MouseArea { anchors.fill: parent; onClicked: root.tab=index }
                     }
                 }
@@ -49,64 +74,73 @@ Window {
 
             Flickable {
                 contentHeight: generalColumn.implicitHeight+48; clip:true
+                ScrollBar.vertical: ScrollBar {}
                 ColumnLayout {
                     id: generalColumn
-                    x: 56; y: 28; width: parent.width-112; spacing: 14
-                    Text { text:"Capture & Export"; font.pixelSize:18; font.weight:Font.DemiBold }
-                    CheckBox { text:"Show a quick thumbnail after Area Capture"; checked:controller.thumbnailAfterArea; onToggled:controller.setSetting("capture/thumbnailAfterArea",checked) }
-                    CheckBox { text:"Copy image automatically after capture"; checked:controller.setting("capture/autoCopy",false); onToggled:controller.setSetting("capture/autoCopy",checked) }
-                    CheckBox { text:"Save image automatically after capture"; checked:controller.setting("capture/autoSave",false); onToggled:controller.setSetting("capture/autoSave",checked) }
-                    CheckBox { text:"Keep editor open after Copy or Save"; checked:controller.setting("editor/keepOpenAfterExport",false); onToggled:controller.setSetting("editor/keepOpenAfterExport",checked) }
+                    x: 28; y: 22; width: parent.width-56; spacing: 10
+                    PreferenceLabel { text:"Capture & Export"; font.pixelSize:14; font.weight:Font.DemiBold }
+                    PreferenceCheckBox { text:"Show a quick thumbnail after Area Capture"; checked:controller.thumbnailAfterArea; onToggled:controller.setSetting("capture/thumbnailAfterArea",checked) }
+                    PreferenceCheckBox { text:"Copy image automatically after capture"; checked:controller.setting("capture/autoCopy",false); onToggled:controller.setSetting("capture/autoCopy",checked) }
+                    PreferenceCheckBox { text:"Save image automatically after capture"; checked:controller.setting("capture/autoSave",false); onToggled:controller.setSetting("capture/autoSave",checked) }
+                    PreferenceCheckBox { text:"Keep editor open after Copy or Save"; checked:controller.setting("editor/keepOpenAfterExport",false); onToggled:controller.setSetting("editor/keepOpenAfterExport",checked) }
                     Rectangle { Layout.fillWidth:true; height:1; color:"#ddd" }
-                    Text { text:"Default screenshot folder"; font.pixelSize:14; font.weight:Font.Medium }
+                    PreferenceLabel { text:"Default screenshot folder"; font.pixelSize:14; font.weight:Font.Medium }
                     RowLayout {
                         Layout.fillWidth:true
                         TextField { text:controller.defaultFolder; Layout.fillWidth:true; onEditingFinished:controller.setSetting("save/folder",text) }
                         Button { text:"Choose…"; onClicked:controller.saveAs() }
                     }
                     RowLayout {
-                        Text { text:"JPEG / WebP quality" }
+                        PreferenceLabel { text:"JPEG / WebP quality" }
                         Slider { id: qualitySlider; from:20; to:100; value:controller.setting("save/quality",92); Layout.fillWidth:true; onMoved:controller.setSetting("save/quality",Math.round(value)) }
-                        Text { text:Math.round(qualitySlider.value)+"%" }
+                        PreferenceLabel { text:Math.round(qualitySlider.value)+"%" }
                     }
                 }
             }
 
             Flickable {
                 contentHeight: hotkeyColumn.implicitHeight+48; clip:true
+                ScrollBar.vertical: ScrollBar {}
                 ColumnLayout {
                     id: hotkeyColumn
-                    x: 56; y: 28; width: parent.width-112; spacing: 13
-                    Text { text:"Global Wayland Shortcuts"; font.pixelSize:18; font.weight:Font.DemiBold }
-                    Text { Layout.fillWidth:true; wrapMode:Text.WordWrap; color:"#60676c"; text:"Wayland deliberately prevents applications from grabbing keys. Shotter exposes stable command actions; bind these in your compositor, or through the desktop’s Global Shortcuts portal." }
+                    x: 28; y: 22; width: parent.width-56; spacing: 10
+                    PreferenceLabel { text:"Global Wayland Shortcuts"; font.pixelSize:14; font.weight:Font.DemiBold }
+                    PreferenceLabel { Layout.fillWidth:true; wrapMode:Text.WordWrap; color:"#60676c"; text:"Wayland deliberately prevents applications from grabbing keys. Shotter exposes stable command actions; bind these in your compositor, or through the desktop’s Global Shortcuts portal." }
                     Repeater {
                         model: [
                             ["Fullscreen screenshot","shotter --capture-screen","F12"],
                             ["Area screenshot","shotter --capture-area","Ctrl+Shift+4"],
                             ["Repeat area screenshot","shotter --repeat-area",""],
                             ["Any window screenshot","shotter --capture-window",""],
-                            ["Recognize text / QR","shotter --ocr",""]
+                            ["Recognize text","shotter --ocr",""],
+                            ["Recognize QR","shotter --qr",""],
+                            ["Scrolling capture","shotter --scrolling-capture",""],
+                            ["Delayed screenshot","shotter --capture-delayed",""],
+                            ["Reopen editor","shotter --reopen",""],
+                            ["Close editor","shotter --close",""],
+                            ["All editor actions","shotter --list-actions",""]
                         ]
                         RowLayout {
                             required property var modelData
                             Layout.fillWidth:true
-                            Text { text:modelData[0]; Layout.preferredWidth:190 }
-                            TextField { text:modelData[2]; placeholderText:"Record Shortcut"; Layout.preferredWidth:170 }
-                            Label { text:modelData[1]; color:"#8b8e91"; font.pixelSize:11; Layout.fillWidth:true; elide:Text.ElideMiddle }
+                            PreferenceLabel { text:modelData[0]; Layout.preferredWidth:160; font.pixelSize:12 }
+                            TextField { text:modelData[1]; readOnly:true; selectByMouse:true; font.pixelSize:12; Layout.fillWidth:true }
+                            Button { text:"Copy"; onClicked:controller.copyText(modelData[1]) }
                         }
                     }
                     Rectangle { Layout.fillWidth:true; height:1; color:"#ddd" }
-                    Text { text:"Backend: "+controller.captureBackend; color:"#69747b" }
+                    PreferenceLabel { text:"Backend: "+controller.captureBackend; color:"#69747b" }
                 }
             }
 
             Flickable {
                 contentHeight: uploadColumn.implicitHeight+48; clip:true
+                ScrollBar.vertical: ScrollBar {}
                 ColumnLayout {
                     id: uploadColumn
-                    x: 56; y: 28; width: parent.width-112; spacing: 11
-                    Text { text:"S3-compatible Upload & Link Sharing"; font.pixelSize:18; font.weight:Font.DemiBold }
-                    Text { text:"Works with AWS, Cloudflare R2, Backblaze, MinIO, Yandex and compatible services."; color:"#69747b" }
+                    x: 28; y: 22; width: parent.width-56; spacing: 8
+                    PreferenceLabel { text:"S3-compatible Upload & Link Sharing"; font.pixelSize:14; font.weight:Font.DemiBold }
+                    PreferenceLabel { Layout.fillWidth:true; wrapMode:Text.WordWrap; text:"Works with AWS, Cloudflare R2, Backblaze, MinIO, Yandex and compatible services."; color:"#69747b" }
                     Label { text:"Endpoint URL" }
                     TextField { id:endpoint; Layout.fillWidth:true; text:controller.setting("upload/endpoint",""); placeholderText:"https://s3.example.com" }
                     RowLayout {
@@ -126,34 +160,81 @@ Window {
                     TextField { id:access; Layout.fillWidth:true; text:controller.setting("upload/accessKey","") }
                     Label { text:"Secret key" }
                     TextField { id:secret; Layout.fillWidth:true; echoMode:TextInput.Password; text:controller.setting("upload/secretKey","") }
-                    Text { Layout.fillWidth:true; wrapMode:Text.WordWrap; color:"#a05c00"; font.pixelSize:12; text:"Credentials are currently stored in your user settings file. Use a restricted upload-only key." }
-                    ShotterButton { Layout.alignment:Qt.AlignRight; text:"Save Configuration"; onClicked:{ controller.setSetting("upload/endpoint",endpoint.text);controller.setSetting("upload/bucket",bucket.text);controller.setSetting("upload/region",region.text);controller.setSetting("upload/accessKey",access.text);controller.setSetting("upload/secretKey",secret.text) } }
+                    PreferenceLabel { Layout.fillWidth:true; wrapMode:Text.WordWrap; color:"#a05c00"; font.pixelSize:12; text:"Credentials are currently stored in your user settings file. Use a restricted upload-only key." }
+                    Button { Layout.alignment:Qt.AlignRight; text:"Save Configuration"; onClicked:{ controller.setSetting("upload/endpoint",endpoint.text);controller.setSetting("upload/bucket",bucket.text);controller.setSetting("upload/region",region.text);controller.setSetting("upload/accessKey",access.text);controller.setSetting("upload/secretKey",secret.text) } }
                 }
             }
 
             Flickable {
                 contentHeight: advancedColumn.implicitHeight+48; clip:true
+                ScrollBar.vertical: ScrollBar {}
                 ColumnLayout {
                     id: advancedColumn
-                    x:56; y:28; width:parent.width-112; spacing:14
-                    Text { text:"Precision & OCR"; font.pixelSize:18; font.weight:Font.DemiBold }
+                    x:28; y:22; width:parent.width-56; spacing:10
+                    PreferenceLabel { text:"Precision & OCR"; font.pixelSize:14; font.weight:Font.DemiBold }
                     RowLayout {
-                        Text{text:"OCR language";Layout.preferredWidth:180}
-                        ComboBox { model:["eng","deu","fra","spa","heb","ara","chi_sim"]; currentIndex:Math.max(0,model.indexOf(controller.setting("ocr/language","eng"))); onActivated:controller.setSetting("ocr/language",currentText) }
+                        Layout.fillWidth: true
+                        PreferenceLabel { text:"OCR languages"; Layout.preferredWidth:160; font.pixelSize:12 }
+                        Button {
+                            id: languageButton
+                            objectName: "ocrLanguageButton"
+                            Layout.fillWidth: true
+                            text: controller.ocrLanguages.map(code => root.languageName(code)).join(", ") + "  ▾"
+                            contentItem: PreferenceLabel { text: languageButton.text; font: languageButton.font; color:"#343b40"; elide:Text.ElideRight; verticalAlignment:Text.AlignVCenter }
+                            onClicked: languagePopup.open()
+                            Popup {
+                                id: languagePopup
+                                objectName: "ocrLanguagePopup"
+                                y: parent.height + 4
+                                width: Math.min(340, root.width - 64); height: 290
+                                padding: 10
+                                onAboutToShow: { languageSearch.text = ""; controller.refreshOcrLanguages() }
+                                onOpened: languageSearch.forceActiveFocus()
+                                background: Rectangle { color:"#fcfcfc"; border.color:"#c6ccd0"; radius:6 }
+                                ColumnLayout {
+                                    anchors.fill: parent; spacing:6
+                                    TextField { id:languageSearch; Layout.fillWidth:true; placeholderText:"Search languages…"; selectByMouse:true }
+                                    ListView {
+                                        Layout.fillWidth:true; Layout.fillHeight:true; clip:true
+                                        model: controller.availableOcrLanguages.filter(code => (root.languageName(code) + " " + code).toLowerCase().indexOf(languageSearch.text.toLowerCase()) >= 0)
+                                        ScrollBar.vertical: ScrollBar {}
+                                        delegate: PreferenceCheckBox {
+                                            required property string modelData
+                                            objectName: "ocrLanguage-" + modelData
+                                            width: ListView.view.width - 12
+                                            text: root.languageName(modelData) + "  (" + modelData + ")"
+                                            checked: controller.ocrLanguages.indexOf(modelData) >= 0
+                                            enabled: !checked || controller.ocrLanguages.length > 1
+                                            onToggled: {
+                                                let selected = controller.ocrLanguages.slice()
+                                                if (checked && selected.indexOf(modelData) < 0) selected.push(modelData)
+                                                else if (!checked) selected = selected.filter(code => code !== modelData)
+                                                controller.ocrLanguages = selected
+                                            }
+                                        }
+                                    }
+                                    PreferenceLabel {
+                                        Layout.fillWidth:true; wrapMode:Text.WordWrap; font.pixelSize:11; color:"#69747b"
+                                        text: controller.availableOcrLanguages.length ? "Select all languages used in your screenshots." : "No language data found. Install Tesseract language packs."
+                                    }
+                                    Button { Layout.alignment:Qt.AlignRight; text:"Done"; onClicked:languagePopup.close() }
+                                }
+                            }
+                        }
                     }
                     RowLayout {
-                        Text{text:"Copied color format";Layout.preferredWidth:180}
+                        PreferenceLabel{text:"Copied color format";Layout.preferredWidth:160}
                         ComboBox { model:["HEX","RGB","HSL"]; currentIndex:Math.max(0,model.indexOf(controller.setting("color/format","HEX"))); onActivated:controller.setSetting("color/format",currentText) }
                     }
-                    CheckBox { text:"Include pointer in captures when supported"; checked:controller.setting("capture/cursor",false); onToggled:controller.setSetting("capture/cursor",checked) }
-                    CheckBox { text:"Prefer 100% zoom when the image fits"; checked:controller.setting("editor/prefer100",true); onToggled:controller.setSetting("editor/prefer100",checked) }
-                    CheckBox { text:"Enable object snapping"; checked:controller.setting("editor/snapping",true); onToggled:controller.setSetting("editor/snapping",checked) }
+                    PreferenceCheckBox { text:"Include pointer in captures when supported"; checked:controller.setting("capture/cursor",false); onToggled:controller.setSetting("capture/cursor",checked) }
+                    PreferenceCheckBox { text:"Prefer 100% zoom when the image fits"; checked:controller.setting("editor/prefer100",true); onToggled:controller.setSetting("editor/prefer100",checked) }
+                    PreferenceCheckBox { text:"Enable object snapping"; checked:controller.setting("editor/snapping",true); onToggled:controller.setSetting("editor/snapping",checked) }
                     Rectangle { Layout.fillWidth:true; height:1; color:"#ddd" }
-                    Text { text:"Scrolling capture"; font.pixelSize:14; font.weight:Font.Medium }
+                    PreferenceLabel { text:"Scrolling capture"; font.pixelSize:14; font.weight:Font.Medium }
                     RowLayout {
-                        Text{text:"Maximum stitched height";Layout.preferredWidth:180}
+                        PreferenceLabel{text:"Maximum stitched height";Layout.preferredWidth:160}
                         SpinBox { from:2000;to:400000;stepSize:1000;value:controller.setting("scroll/maxHeight",20000);onValueModified:controller.setSetting("scroll/maxHeight",value) }
-                        Text{text:"px"}
+                        PreferenceLabel{text:"px"}
                     }
                 }
             }
@@ -161,10 +242,10 @@ Window {
             ColumnLayout {
                 spacing:12
                 Item { Layout.fillHeight:true }
-                Rectangle { Layout.alignment:Qt.AlignHCenter; width:72;height:72;radius:19;color:"#23465e"; Text{anchors.centerIn:parent;text:"S";color:"white";font.pixelSize:46;font.bold:true} }
-                Text { Layout.alignment:Qt.AlignHCenter; text:"Shotter for Linux"; font.pixelSize:22; font.weight:Font.DemiBold }
-                Text { Layout.alignment:Qt.AlignHCenter; text:"Version 0.1.0 • Native Qt 6 / Wayland"; color:"#737a80" }
-                Text { Layout.alignment:Qt.AlignHCenter; Layout.maximumWidth:470; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.WordWrap; text:"Built for people who care about pixels. Capture uses Wayland screencopy or the secure desktop portal; selection and pin surfaces use wlr-layer-shell."; color:"#59636a" }
+                Rectangle { Layout.alignment:Qt.AlignHCenter; width:44;height:44;radius:10;color:"#23465e"; PreferenceLabel{anchors.centerIn:parent;text:"S";color:"white";font.pixelSize:28;font.bold:true} }
+                PreferenceLabel { Layout.alignment:Qt.AlignHCenter; text:"Shotter for Linux"; font.pixelSize:16; font.weight:Font.DemiBold }
+                PreferenceLabel { Layout.alignment:Qt.AlignHCenter; text:"Version 0.1.0 • Native Qt 6 / Wayland"; color:"#737a80" }
+                PreferenceLabel { Layout.alignment:Qt.AlignHCenter; Layout.maximumWidth:470; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.WordWrap; text:"Built for people who care about pixels. Capture uses Wayland screencopy or the secure desktop portal; selection and pin surfaces use wlr-layer-shell."; color:"#59636a" }
                 Item { Layout.fillHeight:true }
             }
         }

@@ -15,7 +15,7 @@ The application never reads arbitrary windows through X11 compatibility APIs.
 
 | Surface | Wayland role | Reason |
 |---|---|---|
-| Editor | layer-shell `top`, unanchored | Centered on the active/captured output, independent of compositor tiling and window rules |
+| Editor | layer-shell `top`, unanchored | Centered quarter-screen panel, independent of compositor tiling; active/captured output |
 | Settings | `xdg_toplevel` | Normal task-switching, sizing, and desktop behavior |
 | Area selector | layer-shell `overlay`, all edges | Exactly one frozen input surface per output |
 | Quick thumbnail | layer-shell `overlay`, bottom-right | Lightweight post-capture actions on the captured output |
@@ -24,11 +24,33 @@ The application never reads arbitrary windows through X11 compatibility APIs.
 
 Layer surfaces use an exclusive zone of `-1`, so they never reserve desktop work area.
 
+The editor requests half the output's logical width and height. Size is refreshed
+on output/scaling changes. Ordinary reopening delegates output selection to the
+compositor rather than relying on a potentially stale Wayland cursor position.
+Only the icon toolbar is visible; editor menus live inside its overflow popup.
+
 ## Editor model
 
-The base bitmap is immutable while vector annotations are being manipulated. QML Canvas stores annotation geometry in source-image coordinates, so zoom does not change measurements or stroke placement. Export grabs the exact image-stage item, flattening the bitmap and vectors together.
+The base bitmap is immutable while vector annotations are being manipulated. Both
+the artwork item and its Canvas are source-image-sized; only the display transform
+changes during zoom. Export grabs the artwork at native image size. Selection
+marquees, object handles, drawing previews and text-entry controls are sibling items
+and cannot leak into exports. Region exports map display coordinates to source pixels.
 
-Destructive raster operations—crop, resize, pixelation, erase, and backdrop composition—run in C++ with `QImage`/`QPainter`, write a new cache image, and reset vector history.
+Raster operations run in C++ with `QImage`/`QPainter` and write immutable cache
+images. The editor's bounded history records image URLs, annotation geometry/styles,
+and counter state. Crop, resize and backdrop transform existing annotations; undo
+restores both raster and vector state. A new document emits `documentLoaded`, separate
+from `currentImageChanged`, so raster edits no longer erase annotations or history.
+
+## Command routing
+
+`CommandServer` owns the session-bus service `cc.shotter.Shotter` and exports
+`cc.shotter.Commands.execute` at `/Commands`. Every command-line action is validated
+against one registry. Subsequent launches forward their request and exit. Capture
+commands run in C++; editor actions reach the same QML dispatcher as editor menus.
+The D-Bus reply acknowledges the request, not the eventual result of interactive
+capture/OCR/export. The app does not install global shortcuts.
 
 ## Scrolling stitcher
 

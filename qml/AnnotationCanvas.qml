@@ -13,6 +13,12 @@ Item {
     property real zoom: 1.0
     property var annotations: []
     property var redoStack: []
+    property var undoStack: []
+    property url originalSource
+    property var dragSnapshot: null
+    property var previewAnnotation: null
+    property alias exportSurface: artwork
+    readonly property bool editingText: textEditor.visible
     property rect selection: Qt.rect(0, 0, 0, 0)
     property point pressPoint: Qt.point(0, 0)
     property var livePoints: []
@@ -29,6 +35,7 @@ Item {
     property point lastPointer: Qt.point(0,0)
     property alias imageStatus: baseImage.status
     signal sampledColor(string value)
+    signal hoveredColor(string value)
     signal message(string value)
     signal toolRequested(string value)
     signal panRequested(real dx, real dy)
@@ -43,9 +50,105 @@ Item {
     }
 
     function cloneAnnotation(annotation) {
-        const copy = {}
-        for (const key in annotation) copy[key] = annotation[key]
+        return JSON.parse(JSON.stringify(annotation))
+    }
+
+    function snapshot() {
+        return {source: source.toString(), annotations: JSON.parse(JSON.stringify(annotations)), counter: counter}
+    }
+
+    function remember(state) {
+        undoStack = undoStack.concat([state || snapshot()]).slice(-100)
+        redoStack = []
+    }
+
+    function restore(state) {
+        if (!controller.restoreImage(state.source)) return
+        annotations = state.annotations
+        counter = state.counter
+        selectedIndex = -1
+        selection = Qt.rect(0,0,0,0)
+    }
+
+    function transformAnnotation(a, originX, originY, scaleX, scaleY) {
+        const copy = cloneAnnotation(a)
+        function point(x,y) { return Qt.point(originX+x*scaleX, originY+y*scaleY) }
+        if (copy.points !== undefined) copy.points = copy.points.map(p => point(p.x,p.y))
+        else if (copy.x !== undefined) {
+            const p = point(copy.x, copy.y); copy.x=p.x; copy.y=p.y
+            if (copy.w !== undefined) { copy.w *= scaleX; copy.h *= scaleY }
+        } else {
+            const p1=point(copy.x1,copy.y1), p2=point(copy.x2,copy.y2)
+            copy.x1=p1.x; copy.y1=p1.y; copy.x2=p2.x; copy.y2=p2.y
+        }
         return copy
+    }
+
+    function resizeDocument(w,h) {
+        if (w < 1 || h < 1) return
+        remember()
+        const sx=w/controller.imageSize.width, sy=h/controller.imageSize.height
+        controller.resizeImage(w,h)
+        annotations=annotations.map(a => transformAnnotation(a,0,0,sx,sy))
+        selection=Qt.rect(0,0,0,0)
+    }
+
+    function backdrop(first,second,padding,radius,shadow) {
+        remember()
+        controller.applyBackdrop(first,second,padding,radius,shadow)
+        annotations=annotations.map(a => moveAnnotation(a,padding,padding))
+    }
+
+    function duplicateSelected() {
+        if (selectedAnnotation) pushAnnotation(moveAnnotation(selectedAnnotation,10,10))
+    }
+
+    function finishText() { if (textEditor.visible) textEditor.commit() }
+
+    function snapMoved(annotation, disabled) {
+        if (disabled || !controller.setting("editor/snapping",true)) return annotation
+        const b=annotationBounds(annotation), threshold=6/zoom
+        const xs=[b.x,b.x+b.width/2,b.x+b.width], ys=[b.y,b.y+b.height/2,b.y+b.height]
+        let snapX=threshold, snapY=threshold, dx=0, dy=0
+        const targets=[Qt.rect(0,0,controller.imageSize.width,controller.imageSize.height)]
+        const similar=controller.setting("editor/similarSnapping",false)
+        for (let i=0;i<annotations.length;++i)
+            if(i!==selectedIndex && (!similar || annotations[i].type===annotation.type)) targets.push(annotationBounds(annotations[i]))
+        for (const target of targets) {
+            const tx=[target.x,target.x+target.width/2,target.x+target.width]
+            const ty=[target.y,target.y+target.height/2,target.y+target.height]
+            for (const x of xs) for (const t of tx) if(Math.abs(t-x)<snapX) { snapX=Math.abs(t-x); dx=t-x }
+            for (const y of ys) for (const t of ty) if(Math.abs(t-y)<snapY) { snapY=Math.abs(t-y); dy=t-y }
+        }
+        return moveAnnotation(annotation,dx,dy)
+    }
+
+    function nudge(dx,dy) {
+        if (selectedAnnotation) {
+            remember()
+            const next=annotations.slice(); next[selectedIndex]=moveAnnotation(selectedAnnotation,dx,dy); annotations=next
+        } else adjustSelection(dx,dy,false)
+    }
+
+    function uncrop() {
+        // Restore the latest pre-crop document, including its editable annotations.
+        for (let i=undoStack.length-1; i>=0; --i) {
+            if (undoStack[i].operation === "crop") {
+                const state=undoStack[i]; remember(); restore(state); return
+            }
+        }
+    }
+
+    function constrainedPoint(p, modifiers) {
+        if (!(modifiers & Qt.ShiftModifier)) return p
+        const dx=p.x-pressPoint.x, dy=p.y-pressPoint.y
+        if (["arrow","line","ruler"].indexOf(tool) >= 0) {
+            const angle=Math.round(Math.atan2(dy,dx)/(Math.PI/4))*Math.PI/4
+            const length=Math.sqrt(dx*dx+dy*dy)
+            return Qt.point(pressPoint.x+Math.cos(angle)*length,pressPoint.y+Math.sin(angle)*length)
+        }
+        const side=Math.max(Math.abs(dx),Math.abs(dy))
+        return Qt.point(pressPoint.x+(dx<0?-side:side),pressPoint.y+(dy<0?-side:side))
     }
 
     function annotationBounds(annotation) {
@@ -74,9 +177,16 @@ Item {
         const tolerance = 8 / Math.max(0.25, zoom)
         for (let i=annotations.length-1; i>=0; --i) {
             const bounds = annotationBounds(annotations[i])
-            if (point.x >= bounds.x-tolerance && point.x <= bounds.x+bounds.width+tolerance
-                    && point.y >= bounds.y-tolerance && point.y <= bounds.y+bounds.height+tolerance)
-                return i
+            if (point.x < bounds.x-tolerance || point.x > bounds.x+bounds.width+tolerance
+                    || point.y < bounds.y-tolerance || point.y > bounds.y+bounds.height+tolerance) continue
+            const a=annotations[i]
+            if (["line","arrow","ruler"].indexOf(a.type)>=0 && !a.hand) {
+                const dx=a.x2-a.x1,dy=a.y2-a.y1
+                const t=Math.max(0,Math.min(1,((point.x-a.x1)*dx+(point.y-a.y1)*dy)/Math.max(1,dx*dx+dy*dy)))
+                const ex=point.x-a.x1-t*dx,ey=point.y-a.y1-t*dy
+                if(Math.sqrt(ex*ex+ey*ey)>tolerance+a.width/2) continue
+            }
+            return i
         }
         return -1
     }
@@ -92,6 +202,7 @@ Item {
 
     function updateSelected(values) {
         if (selectedIndex < 0 || selectedIndex >= annotations.length) return
+        remember()
         const next = annotations.slice()
         const updated = cloneAnnotation(next[selectedIndex])
         for (const key in values) updated[key] = values[key]
@@ -121,6 +232,7 @@ Item {
     }
 
     function pushAnnotation(annotation) {
+        remember()
         const next = annotations.slice()
         next.push(annotation)
         annotations = next
@@ -130,31 +242,22 @@ Item {
     }
 
     function undo() {
-        if (!annotations.length) return
-        const next = annotations.slice()
-        const removed = next.pop()
-        const redo = redoStack.slice()
-        redo.push(removed)
-        annotations = next
-        redoStack = redo
-        selectedIndex = -1
-        drawing.requestPaint()
+        if (!undoStack.length) return
+        redoStack = redoStack.concat([snapshot()])
+        const next=undoStack.slice(), state=next.pop(); undoStack=next; restore(state)
     }
 
     function redo() {
         if (!redoStack.length) return
-        const redo = redoStack.slice()
-        const restored = redo.pop()
-        const next = annotations.slice()
-        next.push(restored)
-        annotations = next
-        redoStack = redo
-        drawing.requestPaint()
+        undoStack=undoStack.concat([snapshot()])
+        const next=redoStack.slice(), state=next.pop(); redoStack=next; restore(state)
     }
 
     function clearAnnotations() {
         annotations = []
         redoStack = []
+        undoStack = []
+        counter = 1
         selection = Qt.rect(0, 0, 0, 0)
         selectedIndex = -1
         drawing.requestPaint()
@@ -162,19 +265,25 @@ Item {
 
     function cropSelection() {
         if (selection.width < 1 || selection.height < 1) return
+        const x=Math.max(0,Math.round(selection.x)), y=Math.max(0,Math.round(selection.y))
+        const state=snapshot(); state.operation="crop"; remember(state)
         controller.cropCurrent(selection.x * zoom, selection.y * zoom,
                                selection.width * zoom, selection.height * zoom, width, height)
-        clearAnnotations()
+        annotations=annotations.map(a => moveAnnotation(a,-x,-y))
+        selection=Qt.rect(0,0,0,0)
+        selectedIndex=-1
     }
 
     function removeSelected() {
         if (selectedIndex >= 0 && selectedIndex < annotations.length) {
+            remember()
             const next = annotations.slice()
             next.splice(selectedIndex, 1)
             annotations = next
             selectedIndex = -1
             drawing.requestPaint()
         } else if (selection.width > 0) {
+            remember()
             controller.erase(selection.x * zoom, selection.y * zoom,
                              selection.width * zoom, selection.height * zoom, width, height)
             selection = Qt.rect(0, 0, 0, 0)
@@ -183,23 +292,32 @@ Item {
 
     function copyHoveredColor() {
         const value = controller.copyPixelColor(interaction.mouseX, interaction.mouseY, width, height)
-        drawColor = value
-        sampledColor(value)
+        hoveredColor(value)
         message(value + " copied")
     }
 
     function copyDarkestHoveredColor() {
         const value=controller.copyDarkestColor(interaction.mouseX,interaction.mouseY,width,height)
-        drawColor=value; sampledColor(value); message("Text color " + value + " copied")
+        hoveredColor(value); message("Text color " + value + " copied")
     }
 
     function copyAverageSelectionColor() {
         if (selection.width < 1 || selection.height < 1) return
         const value=controller.copyAverageColor(selection.x*zoom,selection.y*zoom,
                                                 selection.width*zoom,selection.height*zoom,width,height)
-        drawColor=value; sampledColor(value); message("Average color " + value + " copied")
+        hoveredColor(value); message("Average color " + value + " copied")
     }
 
+    onAnnotationsChanged: drawing.requestPaint()
+    onZoomChanged: drawing.requestPaint()
+
+    Item {
+    id: artwork
+    width: baseImage.sourceSize.width
+    height: baseImage.sourceSize.height
+    scale: root.zoom
+    transformOrigin: Item.TopLeft
+    clip: true
     Image {
         id: baseImage
         anchors.fill: parent
@@ -263,9 +381,20 @@ Item {
                     ctx.save(); ctx.globalAlpha = a.type === "highlight" ? 0.35 : (a.fillOpacity === undefined ? 1 : a.fillOpacity)
                     ctx.fillRect(a.x, a.y, a.w, a.h); ctx.restore()
                 }
-                else ctx.strokeRect(a.x, a.y, a.w, a.h)
+                else if (a.hand) {
+                    ctx.beginPath(); ctx.moveTo(a.x+1,a.y)
+                    ctx.quadraticCurveTo(a.x+a.w*.55,a.y-2,a.x+a.w,a.y+1)
+                    ctx.quadraticCurveTo(a.x+a.w+2,a.y+a.h*.5,a.x+a.w-1,a.y+a.h)
+                    ctx.quadraticCurveTo(a.x+a.w*.45,a.y+a.h+2,a.x,a.y+a.h-1)
+                    ctx.quadraticCurveTo(a.x-2,a.y+a.h*.5,a.x+1,a.y); ctx.stroke()
+                } else ctx.strokeRect(a.x, a.y, a.w, a.h)
             } else if (a.type === "ellipse") {
-                ctx.beginPath(); ctx.ellipse(a.x+a.w/2, a.y+a.h/2, Math.abs(a.w/2), Math.abs(a.h/2), 0, 0, Math.PI*2)
+                ctx.beginPath()
+                if (a.hand) {
+                    ctx.moveTo(a.x+a.w*.5,a.y)
+                    ctx.bezierCurveTo(a.x+a.w*1.18,a.y-2,a.x+a.w*1.16,a.y+a.h+3,a.x+a.w*.48,a.y+a.h)
+                    ctx.bezierCurveTo(a.x-a.w*.17,a.y+a.h-1,a.x-a.w*.16,a.y+2,a.x+a.w*.5,a.y)
+                } else ctx.ellipse(a.x, a.y, a.w, a.h)
                 if (a.fill) {
                     ctx.save(); ctx.globalAlpha = a.fillOpacity === undefined ? 1 : a.fillOpacity; ctx.fill(); ctx.restore()
                 } else ctx.stroke()
@@ -285,11 +414,11 @@ Item {
                 const label = String(a.value)
                 ctx.fillText(label, a.x-ctx.measureText(label).width/2, a.y+radius*0.36)
             } else if (a.type === "spotlight") {
-                ctx.globalCompositeOperation = "source-over"
-                ctx.fillStyle = "rgba(0,0,0," + (a.darkness || 0.58) + ")"; ctx.fillRect(0, 0, baseImage.sourceSize.width, baseImage.sourceSize.height)
-                ctx.globalCompositeOperation = "destination-out"
-                ctx.beginPath(); ctx.ellipse(a.x+a.w/2, a.y+a.h/2, Math.abs(a.w/2), Math.abs(a.h/2), 0, 0, Math.PI*2); ctx.fill()
-                ctx.globalCompositeOperation = "source-over"
+                // Shade only the outside; destination-out erased earlier annotations.
+                ctx.fillStyle = "rgba(0,0,0," + (a.darkness || 0.58) + ")"
+                ctx.fillRule = Qt.OddEvenFill
+                ctx.beginPath(); ctx.rect(0,0,baseImage.sourceSize.width,baseImage.sourceSize.height)
+                ctx.ellipse(a.x,a.y,a.w,a.h); ctx.fill()
             } else if (a.type === "magnifier") {
                 const diameter = Math.max(a.w,a.h)
                 const radius = diameter/2
@@ -304,27 +433,73 @@ Item {
                 ctx.lineWidth = Math.max(2,a.width); ctx.strokeStyle = a.color || root.drawColor
                 ctx.beginPath(); ctx.arc(cx,cy,radius-ctx.lineWidth/2,0,Math.PI*2); ctx.stroke()
             }
-            if (index === root.selectedIndex) {
-                const bounds = root.annotationBounds(a)
-                const pad=5/root.zoom, handle=3.5/root.zoom
-                const bx=bounds.x-pad, by=bounds.y-pad, bw=Math.max(pad*2,bounds.width+pad*2), bh=Math.max(pad*2,bounds.height+pad*2)
-                ctx.setLineDash([4/root.zoom,4/root.zoom]); ctx.lineWidth=1/root.zoom; ctx.strokeStyle="#147df5"
-                ctx.strokeRect(bx,by,bw,bh)
-                ctx.setLineDash([]); ctx.fillStyle="white"
-                const handles=[[bx,by],[bx+bw,by],[bx,by+bh],[bx+bw,by+bh]]
-                for (let h=0; h<handles.length; ++h) {
-                    ctx.beginPath(); ctx.arc(handles[h][0],handles[h][1],handle,0,Math.PI*2); ctx.fill(); ctx.stroke()
-                }
-            }
             ctx.restore()
         }
 
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            ctx.scale(root.zoom, root.zoom)
             for (let i=0; i<root.annotations.length; ++i) paintAnnotation(ctx, root.annotations[i], i)
-            if (root.livePoints.length > 1) paintAnnotation(ctx, {type:"freehand", points:root.livePoints, color:root.drawColor, width:root.thickness}, -1)
+        }
+    }
+    }
+
+    Canvas {
+        id: preview
+        anchors.fill: parent
+        onPaint: {
+            const ctx=getContext("2d"); ctx.reset(); ctx.scale(root.zoom,root.zoom)
+            if(root.previewAnnotation) drawing.paintAnnotation(ctx,root.previewAnnotation,-1)
+            if(root.livePoints.length>1) drawing.paintAnnotation(ctx,{type:"freehand",points:root.livePoints,color:root.drawColor,width:root.thickness},-1)
+        }
+    }
+    onPreviewAnnotationChanged: preview.requestPaint()
+    onLivePointsChanged: preview.requestPaint()
+
+    Rectangle {
+        id: objectOutline
+        z: 5
+        property rect bounds: root.selectedAnnotation ? root.annotationBounds(root.selectedAnnotation) : Qt.rect(0,0,0,0)
+        visible: root.selectedAnnotation !== null && !textEditor.visible
+        x: bounds.x*root.zoom-4; y: bounds.y*root.zoom-4
+        width: bounds.width*root.zoom+8; height: bounds.height*root.zoom+8
+        color: "transparent"; border.color: "#147df5"
+        Repeater {
+            model: [Qt.point(0,0),Qt.point(1,0),Qt.point(0,1),Qt.point(1,1)]
+            Rectangle {
+                required property point modelData
+                required property int index
+                objectName: "resizeHandle"+index
+                width: 8; height: 8; radius: 4; color: "white"; border.color: "#147df5"
+                x: modelData.x*objectOutline.width-4; y: modelData.y*objectOutline.height-4
+                MouseArea {
+                    anchors.fill: parent; anchors.margins: -5
+                    property var original
+                    property rect originalBounds
+                    property point startPointer
+                    cursorShape: parent.modelData.x===parent.modelData.y ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+                    onPressed: mouse => {
+                        root.remember(); original=root.cloneAnnotation(root.selectedAnnotation)
+                        originalBounds=root.annotationBounds(original)
+                        const p=mapToItem(root,mouse.x,mouse.y)
+                        startPointer=Qt.point(p.x/root.zoom,p.y/root.zoom)
+                    }
+                    onPositionChanged: mouse => {
+                        if (!pressed) return
+                        const p=mapToItem(root,mouse.x,mouse.y)
+                        const anchorX=parent.modelData.x ? originalBounds.x : originalBounds.x+originalBounds.width
+                        const anchorY=parent.modelData.y ? originalBounds.y : originalBounds.y+originalBounds.height
+                        let sx=1+(p.x/root.zoom-startPointer.x)/(parent.modelData.x ? originalBounds.width : -originalBounds.width)
+                        let sy=1+(p.y/root.zoom-startPointer.y)/(parent.modelData.y ? originalBounds.height : -originalBounds.height)
+                        sx=Math.max(.02,sx); sy=Math.max(.02,sy)
+                        if (mouse.modifiers & Qt.ShiftModifier) sx=sy=Math.max(sx,sy)
+                        const next=root.annotations.slice()
+                        next[root.selectedIndex]=root.transformAnnotation(original,anchorX*(1-sx),anchorY*(1-sy),sx,sy)
+                        if (["text","counter"].indexOf(original.type)>=0) next[root.selectedIndex].width=original.width*Math.max(sx,sy)
+                        root.annotations=next
+                    }
+                }
+            }
         }
     }
 
@@ -335,7 +510,7 @@ Item {
     Rectangle {
         id: marquee
         z: 4
-        visible: root.selection.width > 0 && root.selection.height > 0
+        visible: root.selection.width > 0 && root.selection.height > 0 && !root.previewAnnotation
         x: root.selection.x * root.zoom
         y: root.selection.y * root.zoom
         width: root.selection.width * root.zoom
@@ -386,6 +561,8 @@ Item {
     TextField {
         id: textEditor
         visible: false
+        z: 10
+        property int editIndex: -1
         x: root.textPoint.x * root.zoom
         y: root.textPoint.y * root.zoom - height
         width: Math.max(180, contentWidth + 24)
@@ -394,11 +571,15 @@ Item {
         font.pixelSize: Math.max(16, root.thickness * 4) * root.zoom
         background: Rectangle { radius: 5; color: "#eaffffff"; border.color: root.drawColor }
         function commit() {
-            if (text.length) root.pushAnnotation({type:"text", x:root.textPoint.x, y:root.textPoint.y, text:text, color:root.drawColor, width:root.thickness})
+            if (text.length) {
+                if (editIndex >= 0) { root.selectedIndex=editIndex; root.updateSelected({text:text}) }
+                else root.pushAnnotation({type:"text", x:root.textPoint.x, y:root.textPoint.y, text:text, color:root.drawColor, width:root.thickness})
+            }
+            editIndex=-1
             text = ""; visible = false; root.forceActiveFocus()
         }
         onAccepted: commit()
-        Keys.onEscapePressed: { text = ""; visible = false; root.forceActiveFocus() }
+        Keys.onEscapePressed: { commit(); controller.editorVisible=false }
     }
 
     Timer {
@@ -415,6 +596,7 @@ Item {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: root.tool === "select" ? Qt.CrossCursor : root.tool === "color" ? Qt.PointingHandCursor : Qt.CrossCursor
         onPressed: mouse => {
+            if (textEditor.visible) textEditor.commit()
             root.forceActiveFocus()
             if (mouse.button === Qt.RightButton || root.spaceHeld) {
                 root.panning=true; root.lastPointer=Qt.point(mouse.x,mouse.y); return
@@ -427,6 +609,7 @@ Item {
                     root.selectedIndex = hit
                     root.dragMode = "annotation"
                     root.dragStartAnnotation = root.cloneAnnotation(root.annotations[hit])
+                    root.dragSnapshot = root.snapshot()
                     root.selection = Qt.rect(0,0,0,0)
                     drawing.requestPaint()
                 } else if (p.x >= root.selection.x && p.x <= root.selection.x+root.selection.width
@@ -441,12 +624,15 @@ Item {
                 }
             } else if (root.tool === "freehand") root.livePoints = [p]
             else if (root.tool === "counter") {
-                root.pushAnnotation({type:"counter", x:p.x, y:p.y, value:root.counter++, color:root.drawColor, width:root.thickness})
+                root.pushAnnotation({type:"counter", x:p.x, y:p.y, value:root.counter, color:root.drawColor, width:root.thickness})
+                root.counter++
             } else if (root.tool === "text") {
+                if (textEditor.visible) textEditor.commit()
+                textEditor.editIndex=-1
                 root.textPoint = p; textEditor.visible = true; textEditor.forceActiveFocus()
             } else if (root.tool === "color") {
                 const value = controller.copyPixelColor(mouse.x, mouse.y, root.width, root.height)
-                root.drawColor = value; root.sampledColor(value); root.message(value + " copied")
+                root.hoveredColor(value); root.message(value + " copied")
             } else root.selection = Qt.rect(p.x, p.y, 0, 0)
         }
         onPositionChanged: mouse => {
@@ -459,8 +645,8 @@ Item {
             if (pressed) {
                 if (root.tool === "select" && root.dragMode === "annotation" && root.selectedIndex >= 0) {
                     const next = root.annotations.slice()
-                    next[root.selectedIndex] = root.moveAnnotation(root.dragStartAnnotation,
-                                                                   p.x-root.pressPoint.x, p.y-root.pressPoint.y)
+                    next[root.selectedIndex] = root.snapMoved(root.moveAnnotation(root.dragStartAnnotation,
+                                                                   p.x-root.pressPoint.x, p.y-root.pressPoint.y),mouse.modifiers & Qt.AltModifier)
                     root.annotations = next
                     drawing.requestPaint()
                 } else if (root.tool === "select" && root.dragMode === "selectionMove") {
@@ -478,27 +664,35 @@ Item {
                 } else if (root.tool === "freehand") {
                     const points = root.livePoints.slice(); points.push(p); root.livePoints = points; drawing.requestPaint()
                 } else if (root.tool !== "select" && root.tool !== "counter" && root.tool !== "text" && root.tool !== "color") {
-                    let end = p
-                    if (mouse.modifiers & Qt.ShiftModifier) {
-                        const side = Math.max(Math.abs(p.x-root.pressPoint.x), Math.abs(p.y-root.pressPoint.y))
-                        end = Qt.point(root.pressPoint.x + (p.x<root.pressPoint.x?-side:side), root.pressPoint.y + (p.y<root.pressPoint.y?-side:side))
-                    }
+                    const end = root.constrainedPoint(p, mouse.modifiers)
                     root.selection = root.normalizedRect(root.pressPoint, end)
+                    const s=root.selection
+                    if (["arrow","line","ruler"].indexOf(root.tool)>=0)
+                        root.previewAnnotation={type:root.tool,x1:root.pressPoint.x,y1:root.pressPoint.y,x2:end.x,y2:end.y,color:root.drawColor,width:root.thickness,hand:root.handDrawn}
+                    else if (["rect","ellipse","highlight","spotlight","magnifier"].indexOf(root.tool)>=0)
+                        root.previewAnnotation={type:root.tool,x:s.x,y:s.y,w:s.width,h:s.height,color:root.drawColor,width:root.thickness,fill:root.fillShapes,fillOpacity:root.fillOpacity,hand:root.handDrawn}
                 }
-            } else if (root.tool === "color") root.sampledColor(controller.pixelColor(mouse.x, mouse.y, root.width, root.height))
+            } else root.hoveredColor(controller.pixelColor(mouse.x, mouse.y, root.width, root.height))
         }
         onReleased: mouse => {
+            root.previewAnnotation=null
             if (root.panning) { root.panning=false; return }
-            const p = Qt.point(mouse.x / root.zoom, mouse.y / root.zoom)
+            const p = root.constrainedPoint(Qt.point(mouse.x / root.zoom, mouse.y / root.zoom),mouse.modifiers)
             if (root.tool === "select") {
+                if (root.dragMode === "annotation" && root.dragSnapshot
+                        && JSON.stringify(root.dragSnapshot.annotations) !== JSON.stringify(root.annotations))
+                    root.remember(root.dragSnapshot)
+                root.dragSnapshot=null
                 root.dragMode = ""
                 root.dragStartAnnotation = null
             } else if (root.tool === "freehand") {
                 if (root.livePoints.length) root.pushAnnotation({type:"freehand", points:root.livePoints.slice(), color:root.drawColor, width:root.thickness})
                 root.livePoints = []
             } else if (root.tool === "pixelate" && root.selection.width > 1) {
+                root.remember()
                 controller.pixelate(root.selection.x*root.zoom, root.selection.y*root.zoom, root.selection.width*root.zoom, root.selection.height*root.zoom, root.width, root.height, Math.round(root.thickness*2+4)); root.selection=Qt.rect(0,0,0,0)
             } else if (root.tool === "erase" && root.selection.width > 1) {
+                root.remember()
                 controller.erase(root.selection.x*root.zoom, root.selection.y*root.zoom, root.selection.width*root.zoom, root.selection.height*root.zoom, root.width, root.height); root.selection=Qt.rect(0,0,0,0)
             } else if (["rect","ellipse","highlight","spotlight","magnifier"].indexOf(root.tool) >= 0 && root.selection.width > 1) {
                 root.pushAnnotation({type:root.tool, x:root.selection.x, y:root.selection.y, w:root.selection.width, h:root.selection.height, color:root.drawColor, width:root.thickness, fill:root.fillShapes, fillOpacity:root.fillOpacity, hand:root.handDrawn}); root.selection=Qt.rect(0,0,0,0)
@@ -507,9 +701,18 @@ Item {
             }
             drawing.requestPaint()
         }
+        onCanceled: { root.previewAnnotation=null; root.panning=false; root.dragMode=""; root.livePoints=[] }
         onWheel: wheel => {
             root.zoomRequested(wheel.angleDelta.y >= 0 ? 1.2 : 1/1.2)
             wheel.accepted=true
+        }
+        onDoubleClicked: mouse => {
+            const hit=root.annotationAt(Qt.point(mouse.x/root.zoom,mouse.y/root.zoom))
+            if (hit < 0 || root.annotations[hit].type !== "text") return
+            const a=root.annotations[hit]
+            root.selectedIndex=hit; root.textPoint=Qt.point(a.x,a.y)
+            textEditor.editIndex=hit; textEditor.text=a.text
+            textEditor.visible=true; textEditor.forceActiveFocus(); textEditor.selectAll()
         }
     }
 
@@ -517,7 +720,7 @@ Item {
         if (event.key === Qt.Key_Space) { root.spaceHeld=true; event.accepted=true }
         else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) { if (root.tool === "select") root.cropSelection(); event.accepted = true }
         else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) { root.removeSelected(); event.accepted = true }
-        else if (event.key === Qt.Key_Escape) { root.selection=Qt.rect(0,0,0,0); root.selectedIndex=-1; drawing.requestPaint(); event.accepted=true }
+        else if (event.key === Qt.Key_Escape) { controller.editorVisible=false; event.accepted=true }
         else if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) { (event.modifiers & Qt.ShiftModifier) ? root.redo() : root.undo(); event.accepted=true }
         else if (event.key === Qt.Key_B) { root.toolRequested("pixelate"); event.accepted=true }
         else if (event.key === Qt.Key_V) { root.toolRequested("select"); event.accepted=true }
@@ -532,11 +735,8 @@ Item {
             const step = event.modifiers & Qt.ShiftModifier ? 10 : 1
             const dx = event.key === Qt.Key_Left ? -step : event.key === Qt.Key_Right ? step : 0
             const dy = event.key === Qt.Key_Up ? -step : event.key === Qt.Key_Down ? step : 0
-            if (root.selectedIndex >= 0) {
-                const next=root.annotations.slice()
-                next[root.selectedIndex]=root.moveAnnotation(next[root.selectedIndex],dx,dy)
-                root.annotations=next; drawing.requestPaint()
-            } else root.adjustSelection(dx,dy,event.modifiers & Qt.ControlModifier)
+            if (root.selectedIndex >= 0) root.nudge(dx,dy)
+            else root.adjustSelection(dx,dy,event.modifiers & Qt.ControlModifier)
             event.accepted=true
         } else if (event.key === Qt.Key_BracketLeft || event.key === Qt.Key_BracketRight) {
             const amount=(event.modifiers & Qt.ShiftModifier ? 10 : 1)*(event.key===Qt.Key_BracketRight ? 1 : -1)

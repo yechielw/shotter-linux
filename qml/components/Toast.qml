@@ -7,7 +7,7 @@ Rectangle {
     opacity: 0
     radius: 9
     color: "#dc383c40"
-    implicitWidth: label.implicitWidth + 30
+    implicitWidth: Math.min(label.implicitWidth + 30, parent ? parent.width - 24 : 600)
     implicitHeight: 36
     onMessageChanged: {
         if (message.length) {
@@ -19,6 +19,9 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
+        width: parent.width - 30
+        elide: Text.ElideRight
+        horizontalAlignment: Text.AlignHCenter
         text: root.message
         color: "white"
         font.pixelSize: 13

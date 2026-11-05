@@ -1,4 +1,5 @@
 #include "appcontroller.h"
+#include "ocr.h"
 
 #include <LayerShellQt/Window>
 
@@ -13,6 +14,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
+#include <QFile>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QImageWriter>
@@ -20,6 +22,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
@@ -60,10 +64,14 @@ AppController::AppController(QObject *parent)
     m_captureBackend = QStandardPaths::findExecutable(QStringLiteral("grim")).isEmpty()
         ? QStringLiteral("XDG Desktop Portal")
         : QStringLiteral("Wayland screencopy + Layer Shell");
+    connect(this, &AppController::currentImageChanged, this, &AppController::dismissOcr);
 }
 
 AppController::~AppController()
 {
+    dismissOcr();
+    for (auto *process : findChildren<QProcess *>())
+        if (process->state() != QProcess::NotRunning) { process->kill(); process->waitForFinished(1000); }
     cancelScrollingCapture();
     closeAreaOverlays();
     qDeleteAll(m_pins);
@@ -121,11 +129,9 @@ QScreen *AppController::screenByName(const QString &screenName) const
 
 void AppController::showEditorOnScreen(const QString &screenName)
 {
-    QScreen *screen = screenByName(screenName);
-    if (!screen)
-        screen = activeScreen();
-    if (screen)
-        emit editorScreenRequested(screen->name());
+    // Empty means compositor-selected active output, not Qt's last known cursor
+    // position (which can be stale while the tray app is hidden on Wayland).
+    emit editorScreenRequested(screenByName(screenName) ? screenName : QString());
     setEditorVisible(true);
     emit focusEditorRequested();
     m_pendingEditorScreenName.clear();
@@ -191,6 +197,7 @@ void AppController::captureScreen()
 
 void AppController::captureArea()
 {
+    if (m_busy || !m_overlays.isEmpty()) return;
     setBusy(true);
     setEditorVisible(false);
     QTimer::singleShot(140, this, &AppController::startAreaOverlays);
@@ -246,10 +253,8 @@ void AppController::startAreaOverlays()
     }
 
     if (m_overlays.isEmpty()) {
-        setBusy(false);
         captureWithPortal();
     } else {
-        setBusy(false);
         setStatus(tr("Drag to select • Shift makes a square • Esc cancels"));
     }
 }
@@ -276,10 +281,14 @@ void AppController::completeArea(const QString &screenName, qreal x, qreal y, qr
     emit editorScreenRequested(editorScreenName);
     closeAreaOverlays();
     if (selected.isNull()) {
+        setBusy(false);
         setStatus(tr("Selection was too small"));
         return;
     }
-    setImage(selected);
+    const QString path=newCapturePath();
+    if (!selected.save(path,"PNG")) { setBusy(false); return; }
+    m_pendingEditorScreenName=editorScreenName;
+    loadImage(path,true);
     if (thumbnailAfterArea())
         emit thumbnailRequested(m_currentImage);
     else {
@@ -353,6 +362,8 @@ QImage AppController::composeArea(const QRectF &globalRect) const
 
 void AppController::cancelArea()
 {
+    m_appendAfterCapture=false;
+    m_appendBase.clear();
     closeAreaOverlays();
     setBusy(false);
     setStatus(tr("Capture cancelled"));
@@ -389,6 +400,7 @@ void AppController::repeatArea()
             return;
         }
         setImage(selected);
+        emit documentLoaded();
         QScreen *screen = QGuiApplication::screenAt(m_lastArea.center().toPoint());
         showEditorOnScreen(screen ? screen->name() : m_lastAreaScreen);
     });
@@ -461,13 +473,14 @@ void AppController::portalResponse(uint response, const QVariantMap &results)
                                                   QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
                                                   this, SLOT(portalResponse(uint,QVariantMap)));
     m_portalRequestPath.clear();
-    setBusy(false);
     if (response != 0) {
+        setBusy(false);
         setStatus(response == 1 ? tr("Capture cancelled") : tr("The screenshot portal failed"));
         return;
     }
     const QString path = fromLocalUri(results.value(QStringLiteral("uri")).toString());
     if (path.isEmpty()) {
+        setBusy(false);
         setStatus(tr("The screenshot portal returned no image"));
         return;
     }
@@ -481,6 +494,7 @@ void AppController::loadImage(const QString &path, bool fromArea)
     const QImage image = reader.read();
     if (image.isNull()) {
         setStatus(tr("Could not open image: %1").arg(reader.errorString()));
+        setBusy(false);
         return;
     }
     if (m_appendAfterCapture && !m_appendBase.isEmpty()) {
@@ -496,11 +510,10 @@ void AppController::loadImage(const QString &path, bool fromArea)
         m_appendBase.clear();
         setImage(joined);
     } else {
-        m_currentPath = path;
-        m_currentImage = QUrl::fromLocalFile(path);
-        m_imageSize = image.size();
-        emit currentImageChanged();
+        // Cache the decoded, EXIF-oriented pixels used by the editor and samplers.
+        setImage(image);
     }
+    emit documentLoaded();
     setBusy(false);
     if (m_settings.value(QStringLiteral("capture/autoCopy"), false).toBool())
         copyCurrent();
@@ -522,12 +535,26 @@ void AppController::setImage(const QImage &image)
         return;
     }
     m_currentPath = path;
+    m_imageData = image;
     m_currentImage = QUrl::fromLocalFile(path);
     m_imageSize = image.size();
     emit currentImageChanged();
 }
 
-QImage AppController::currentImageData() const { return QImage(m_currentPath); }
+QImage AppController::currentImageData() const { return m_imageData; }
+
+bool AppController::restoreImage(const QUrl &source)
+{
+    if (!source.isLocalFile()) return false;
+    const QImage image(source.toLocalFile());
+    if (image.isNull()) return false;
+    m_currentPath = source.toLocalFile();
+    m_imageData = image;
+    m_currentImage = source;
+    m_imageSize = image.size();
+    emit currentImageChanged();
+    return true;
+}
 
 void AppController::openFile()
 {
@@ -554,6 +581,7 @@ void AppController::loadClipboard()
         return;
     }
     setImage(image);
+    emit documentLoaded();
     showEditorOnScreen();
 }
 
@@ -577,7 +605,9 @@ QString AppController::saveImage(const QImage &image, bool chooseName)
         return {};
     QString folder = defaultFolder();
     QDir().mkpath(folder);
-    const QString automaticName = QStringLiteral("Screenshot %1.png").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd 'at' HH.mm.ss")));
+    const QString automaticName = QStringLiteral("Screenshot %1-%2.png")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd 'at' HH.mm.ss.zzz")),
+             QUuid::createUuid().toString(QUuid::Id128).left(6));
     QString path = QDir(folder).filePath(automaticName);
     if (chooseName)
         path = QFileDialog::getSaveFileName(nullptr, tr("Save screenshot"), path, tr("PNG image (*.png);;JPEG image (*.jpg *.jpeg);;WebP image (*.webp)"));
@@ -605,7 +635,11 @@ void AppController::exportItem(QObject *object, const QString &action)
         setStatus(tr("Nothing to export"));
         return;
     }
-    const auto result = item->grabToImage();
+    // The editor exposes only its artwork, never the selection or text-entry UI.
+    if (auto *surface = qobject_cast<QQuickItem *>(item->property("exportSurface").value<QObject *>()))
+        item = surface;
+    const auto result = item->grabToImage(m_imageSize);
+    if (!result) { setStatus(tr("Could not render image")); return; }
     connect(result.data(), &QQuickItemGrabResult::ready, this, [this, result, action] {
         finishExport(result->image(), action);
     });
@@ -618,16 +652,52 @@ void AppController::exportRegion(QObject *object, qreal x, qreal y, qreal width,
         setStatus(tr("Nothing is selected"));
         return;
     }
-    const auto result = item->grabToImage();
-    connect(result.data(), &QQuickItemGrabResult::ready, this, [this, result, x, y, width, height, action] {
+    const QRect crop = mapDisplayRect(x, y, width, height, item->width(), item->height(), currentImageData());
+    if (crop.isEmpty()) { setStatus(tr("Selection is outside the image")); return; }
+    if (auto *surface = qobject_cast<QQuickItem *>(item->property("exportSurface").value<QObject *>()))
+        item = surface;
+    const auto result = item->grabToImage(m_imageSize);
+    if (!result) { setStatus(tr("Could not render selection")); return; }
+    connect(result.data(), &QQuickItemGrabResult::ready, this, [this, result, crop, action] {
         const QImage image = result->image();
-        const QRect crop(qRound(x), qRound(y), qRound(width), qRound(height));
         finishExport(image.copy(crop.normalized().intersected(image.rect())), action);
     });
 }
 
 void AppController::finishExport(const QImage &image, const QString &action)
 {
+    if (image.isNull()) { setStatus(tr("Could not render image")); return; }
+    if (action == QStringLiteral("print")) {
+        QPrinter printer(QPrinter::HighResolution);
+        QPrintDialog dialog(&printer);
+        if (dialog.exec() == QDialog::Accepted) {
+            QPainter painter(&printer);
+            const QRect page = painter.viewport();
+            QSize size = image.size();
+            size.scale(page.size(),Qt::KeepAspectRatio);
+            painter.drawImage(QRect(page.topLeft() + QPoint((page.width()-size.width())/2,(page.height()-size.height())/2),size),image);
+        }
+        return;
+    }
+    if (action == QStringLiteral("rasterize")) {
+        setImage(image);
+        emit rasterized();
+        setStatus(tr("Annotations rasterized"));
+        return;
+    }
+    if (action == QStringLiteral("upload")) {
+        const QString path = newCapturePath();
+        if (image.save(path, "PNG")) uploadImage(path);
+        return;
+    }
+    if (action == QStringLiteral("append")) {
+        const QString path = newCapturePath();
+        if (!image.save(path, "PNG")) return;
+        m_appendBase=path;
+        m_appendAfterCapture=true;
+        captureArea();
+        return;
+    }
     if (action == QStringLiteral("copy")) {
         QGuiApplication::clipboard()->setImage(image);
         setStatus(tr("Image copied to the clipboard"));
@@ -831,10 +901,11 @@ void AppController::copyText(const QString &text)
     if (text.isEmpty())
         return;
     QGuiApplication::clipboard()->setText(text);
-    setStatus(tr("%1 copied to the clipboard").arg(text));
+    setStatus(text.size() > 32 || text.contains('\n') ? tr("Text copied to the clipboard")
+                                                   : tr("%1 copied to the clipboard").arg(text));
 }
 
-void AppController::recognizeText()
+void AppController::recognizeText(const QRectF &region)
 {
     if (m_currentPath.isEmpty())
         return;
@@ -843,16 +914,112 @@ void AppController::recognizeText()
         setStatus(tr("Install Tesseract to use OCR"));
         return;
     }
-    QByteArray output;
-    const QString language = m_settings.value(QStringLiteral("ocr/language"), QStringLiteral("eng")).toString();
-    if (runProcess(tesseract, {m_currentPath, QStringLiteral("stdout"), QStringLiteral("-l"), language}, &output, 120000)) {
-        const QString text = QString::fromUtf8(output).trimmed();
-        QGuiApplication::clipboard()->setText(text);
-        setStatus(text.isEmpty() ? tr("No text found") : tr("Recognized text copied to the clipboard"));
+    dismissOcr();
+    const QImage image = currentImageData();
+    const QRect crop = region.isEmpty() ? image.rect() : region.toAlignedRect().intersected(image.rect());
+    if (crop.isEmpty()) { setStatus(tr("Selection is outside the image")); return; }
+    QString path = m_currentPath;
+    if (!region.isEmpty()) {
+        path = newCapturePath();
+        if (!image.copy(crop).save(path)) return;
     }
+    auto *process = new QProcess(this);
+    m_ocrProcess = process;
+    if (path != m_currentPath)
+        connect(process, &QObject::destroyed, [path] { QFile::remove(path); });
+    auto *timeout = new QTimer(process);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, this, [this, process] {
+        if (m_ocrProcess != process) return;
+        dismissOcr();
+        setStatus(tr("Text recognition timed out"));
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (m_ocrProcess != process || error != QProcess::FailedToStart) return;
+        dismissOcr();
+        setStatus(tr("Could not start Tesseract"));
+    });
+    connect(process, &QProcess::finished, this, [this, process, crop](int code, QProcess::ExitStatus exit) {
+        if (m_ocrProcess != process) return;
+        m_ocrProcess = nullptr;
+        if (code == 0 && exit == QProcess::NormalExit) {
+            m_ocrWords = parseOcrTsv(process->readAllStandardOutput(), crop);
+            setStatus(m_ocrWords.isEmpty() ? tr("No text found") : tr("Drag across text to select it, then copy with Ctrl+C"));
+        } else {
+            setStatus(tr("Text recognition failed. Check the selected OCR languages. %1")
+                .arg(QString::fromUtf8(process->readAllStandardError()).trimmed().left(240)));
+        }
+        process->deleteLater();
+        emit ocrChanged();
+    });
+    setStatus(tr("Recognizing text…"));
+    emit ocrChanged();
+    if (!m_editorVisible) reopenEditor();
+    timeout->start(120000);
+    process->start(tesseract, {path, QStringLiteral("stdout"), QStringLiteral("-l"),
+                             ocrLanguages().join('+'), QStringLiteral("tsv")});
 }
 
-void AppController::recognizeQr()
+bool AppController::ocrBusy() const { return !m_ocrProcess.isNull(); }
+
+void AppController::dismissOcr()
+{
+    if (m_ocrProcess) {
+        auto *process = m_ocrProcess.data();
+        m_ocrProcess = nullptr;
+        process->disconnect(this);
+        for (auto *timer : process->findChildren<QTimer *>()) timer->stop();
+        connect(process, &QProcess::finished, process, &QObject::deleteLater);
+        connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) process->deleteLater();
+        });
+        process->kill();
+        if (process->state() == QProcess::NotRunning) process->deleteLater();
+    }
+    m_ocrWords.clear();
+    emit ocrChanged();
+}
+
+QStringList AppController::ocrLanguages() const
+{
+    const auto saved = m_settings.value(QStringLiteral("ocr/languages"));
+    const auto languages = saved.isValid() ? saved.toStringList()
+        : m_settings.value(QStringLiteral("ocr/language"), QStringLiteral("eng")).toString().split('+', Qt::SkipEmptyParts);
+    return languages.isEmpty() ? QStringList{QStringLiteral("eng")} : languages;
+}
+
+void AppController::setOcrLanguages(const QStringList &languages)
+{
+    QStringList clean;
+    static const QRegularExpression code(QStringLiteral("^[A-Za-z0-9_/-]+$"));
+    for (const auto &language : languages)
+        if (code.match(language).hasMatch() && !clean.contains(language)) clean.append(language);
+    if (clean.isEmpty()) return; // There must always be a recognition language.
+    setSetting(QStringLiteral("ocr/languages"), clean);
+}
+
+void AppController::refreshOcrLanguages()
+{
+    QProcess process;
+    const QString program = QStandardPaths::findExecutable(QStringLiteral("tesseract"));
+    m_availableOcrLanguages.clear();
+    if (!program.isEmpty()) {
+        process.start(program, {QStringLiteral("--list-langs")});
+        if (process.waitForFinished(3000) && process.exitCode() == 0) {
+            const auto lines = QString::fromUtf8(process.readAllStandardOutput()).split('\n');
+            static const QRegularExpression code(QStringLiteral("^[A-Za-z0-9_/-]+$"));
+            for (const auto &line : lines) {
+                const QString language = line.trimmed();
+                if (language != "osd" && code.match(language).hasMatch()) m_availableOcrLanguages.append(language);
+            }
+            m_availableOcrLanguages.removeDuplicates();
+            m_availableOcrLanguages.sort();
+        }
+    }
+    emit ocrLanguagesAvailableChanged();
+}
+
+void AppController::recognizeQr(const QRectF &region)
 {
     if (m_currentPath.isEmpty())
         return;
@@ -862,7 +1029,15 @@ void AppController::recognizeQr()
         return;
     }
     QByteArray output;
-    if (runProcess(zbar, {QStringLiteral("--quiet"), QStringLiteral("--raw"), m_currentPath}, &output)) {
+    QString path = m_currentPath;
+    if (!region.isEmpty()) {
+        const QImage image = currentImageData();
+        const QRect crop = region.toAlignedRect().intersected(image.rect());
+        if (crop.isEmpty()) { setStatus(tr("Selection is outside the image")); return; }
+        path = newCapturePath();
+        if (!image.copy(crop).save(path)) return;
+    }
+    if (runProcess(zbar, {QStringLiteral("--quiet"), QStringLiteral("--raw"), path}, &output)) {
         const QString text = QString::fromUtf8(output).trimmed();
         QGuiApplication::clipboard()->setText(text);
         setStatus(text.isEmpty() ? tr("No QR code found") : tr("QR value copied to the clipboard"));
@@ -1020,6 +1195,7 @@ void AppController::finishScrollingCapture()
     m_scrollFrames.clear();
     m_scrollScreenName.clear();
     setImage(stitched);
+    emit documentLoaded();
     setEditorVisible(true);
     emit focusEditorRequested();
     setStatus(tr("Scrolling capture stitched to %1 × %2 px").arg(stitched.width()).arg(stitched.height()));
@@ -1039,17 +1215,22 @@ void AppController::cancelScrollingCapture()
 
 void AppController::uploadCurrent()
 {
+    uploadImage(m_currentPath);
+}
+
+void AppController::uploadImage(const QString &path)
+{
     const QString endpoint = m_settings.value(QStringLiteral("upload/endpoint")).toString();
     const QString bucket = m_settings.value(QStringLiteral("upload/bucket")).toString();
     const QString access = m_settings.value(QStringLiteral("upload/accessKey")).toString();
     const QString secret = m_settings.value(QStringLiteral("upload/secretKey")).toString();
     const QString region = m_settings.value(QStringLiteral("upload/region"), QStringLiteral("us-east-1")).toString();
-    if (endpoint.isEmpty() || bucket.isEmpty() || access.isEmpty() || secret.isEmpty() || m_currentPath.isEmpty()) {
+    if (endpoint.isEmpty() || bucket.isEmpty() || access.isEmpty() || secret.isEmpty() || path.isEmpty()) {
         setStatus(tr("Configure S3-compatible uploading in Settings first"));
         setSettingsVisible(true);
         return;
     }
-    const QString name = QFileInfo(m_currentPath).fileName();
+    const QString name = QFileInfo(path).fileName();
     QString normalizedEndpoint = endpoint.trimmed();
     normalizedEndpoint.remove(QRegularExpression(QStringLiteral("/+$")));
     const QString url = normalizedEndpoint + QLatin1Char('/') + bucket + QLatin1Char('/') + name;
@@ -1059,7 +1240,7 @@ void AppController::uploadCurrent()
                                              QStringLiteral("--aws-sigv4"), QStringLiteral("aws:amz:%1:s3").arg(region),
                                              QStringLiteral("--user"), access + QLatin1Char(':') + secret,
                                              QStringLiteral("-H"), QStringLiteral("Content-Type: image/png"),
-                                             QStringLiteral("-T"), m_currentPath, url}, &output, 120000)) {
+                                             QStringLiteral("-T"), path, url}, &output, 120000)) {
         QGuiApplication::clipboard()->setText(url);
         setStatus(tr("Upload URL copied to the clipboard"));
     }
@@ -1156,4 +1337,5 @@ void AppController::setBusy(bool busy)
         return;
     m_busy = busy;
     emit busyChanged();
+    if (!busy) emit captureFinished();
 }

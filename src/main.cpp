@@ -1,4 +1,6 @@
 #include "appcontroller.h"
+#include "commandserver.h"
+#include "editorplacement.h"
 
 #include <LayerShellQt/Window>
 
@@ -6,6 +8,11 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDebug>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusInterface>
+#include <QDBusReply>
+#include <QFileInfo>
 #include <QCursor>
 #include <QIcon>
 #include <QMenu>
@@ -42,6 +49,8 @@ static QIcon makeIcon()
 
 int main(int argc, char *argv[])
 {
+    // No client-side titlebars; the editor itself is a layer-shell surface.
+    qputenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1");
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -56,18 +65,53 @@ int main(int argc, char *argv[])
     parser.setApplicationDescription(QObject::tr("Fast, precise screenshots for Wayland"));
     parser.addHelpOption();
     parser.addVersionOption();
-    const QCommandLineOption screenOption(QStringLiteral("capture-screen"), QObject::tr("Capture the complete desktop."));
-    const QCommandLineOption areaOption(QStringLiteral("capture-area"), QObject::tr("Select an area using layer-shell overlays."));
-    const QCommandLineOption windowOption(QStringLiteral("capture-window"), QObject::tr("Select and capture a window."));
-    const QCommandLineOption repeatOption(QStringLiteral("repeat-area"), QObject::tr("Repeat the last area capture."));
-    const QCommandLineOption ocrOption(QStringLiteral("ocr"), QObject::tr("Select an area and copy recognized text."));
-    parser.addOptions({screenOption, areaOption, windowOption, repeatOption, ocrOption});
+    for (const QString &action : CommandServer::actions())
+        parser.addOption(QCommandLineOption(action, QStringLiteral("Run %1 in the existing Shotter instance.").arg(action)));
+    parser.addOption(QCommandLineOption("action", "Run a named action (see --list-actions).", "name"));
+    parser.addOption(QCommandLineOption("list-actions", "List every compositor-bindable command."));
     parser.addPositionalArgument(QStringLiteral("file-or-url"), QObject::tr("Image file or shotter:// command to open."), QStringLiteral("[file-or-url]"));
     parser.process(app);
+    if (parser.isSet("list-actions")) {
+        std::printf("%s\n", qPrintable(CommandServer::actions().join('\n')));
+        return 0;
+    }
+    QStringList requested;
+    for (const QString &action : CommandServer::actions())
+        if (parser.isSet(action)) requested << action;
+    if (parser.isSet("action")) requested << parser.value("action");
+    QString argument;
+    if (parser.positionalArguments().size() > 1 || requested.size() > 1) parser.showHelp(2);
+    if (!parser.positionalArguments().isEmpty()) {
+        argument = parser.positionalArguments().first();
+        const QMap<QString, QString> urls {{"shotter://grab/fullscreen", "capture-screen"},
+            {"shotter://grab/area", "capture-area"}, {"shotter://grab/window", "capture-window"},
+            {"shotter://grab/repeat", "repeat-area"}, {"shotter://ocr", "ocr"}};
+        if (urls.contains(argument) && requested.isEmpty()) { requested << urls.value(argument); argument.clear(); }
+        else {
+            if (!requested.isEmpty() && requested.first() != "open") parser.showHelp(2);
+            if (requested.isEmpty()) requested << "open";
+            if (!argument.startsWith("file:")) argument = QFileInfo(argument).absoluteFilePath();
+        }
+    }
+    if (!requested.isEmpty() && !CommandServer::actions().contains(requested.first())) {
+        qCritical() << "Unknown action:" << requested.first();
+        return 2;
+    }
     QApplication::setQuitOnLastWindowClosed(false);
     QApplication::setWindowIcon(makeIcon());
 
     AppController controller;
+    CommandServer commands(&controller);
+    auto bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) { qCritical() << "A session D-Bus is required for command routing."; return 1; }
+    if (!bus.registerService("cc.shotter.Shotter")) {
+        QDBusInterface remote("cc.shotter.Shotter", "/Commands", "cc.shotter.Commands", bus);
+        if (requested.isEmpty()) return remote.isValid() ? 0 : 1;
+        const QDBusReply<bool> reply = remote.call("execute", requested.first(), argument);
+        if (!reply.isValid() || !reply.value()) { qCritical() << "Command failed:" << reply.error().message(); return 1; }
+        return 0;
+    }
+    if (!bus.registerObject("/Commands", &commands, QDBusConnection::ExportAllSlots)) return 1;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("controller"), &controller);
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, &app, [](const QList<QQmlError> &warnings) {
@@ -100,21 +144,39 @@ int main(int argc, char *argv[])
         QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
         if (!screen)
             screen = QGuiApplication::primaryScreen();
-        const QSize available = screen ? screen->availableGeometry().size() : QSize(1280, 800);
-        const QSize desired(std::min(1180, std::max(760, available.width() - 72)),
-                            std::min(760, std::max(480, available.height() - 72)));
-        editorWindow->resize(desired);
         auto *layer = LayerShellQt::Window::get(editorWindow);
-        layer->setScreen(screen);
         layer->setScope(QStringLiteral("shotter-editor"));
         layer->setLayer(LayerShellQt::Window::LayerTop);
-        layer->setAnchors({});
+        layer->setAnchors({}); // No anchors: centered, never tiled.
+        layer->setExclusiveZone(-1); // Do not reserve any desktop space.
         layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-        layer->setExclusiveZone(-1);
-        layer->setDesiredSize(desired);
+        layer->setActivateOnShow(true);
         layer->setCloseOnDismissed(false);
+        layer->setWantsToBeOnActiveScreen(true);
+        const auto resizeForScreen = [editorWindow, layer](QScreen *target) {
+            const QSize size = editorSizeForOutput(target ? target->geometry().size() : QSize(1920,1080));
+            editorWindow->resize(size);
+            layer->setDesiredSize(size);
+        };
+        resizeForScreen(screen);
+        // The compositor resolves the active output on mapping. Recompute the size
+        // if it differs from Qt's initial screen or changes after hotplug/scaling.
+        QObject::connect(editorWindow, &QWindow::screenChanged, editorWindow, resizeForScreen);
+        const auto watchScreen = [editorWindow, resizeForScreen](QScreen *candidate) {
+            QObject::connect(candidate, &QScreen::geometryChanged, editorWindow,
+                             [editorWindow, candidate, resizeForScreen] {
+                if (editorWindow->screen() == candidate) resizeForScreen(candidate);
+            });
+        };
+        for (QScreen *candidate : QGuiApplication::screens()) watchScreen(candidate);
+        QObject::connect(&app, &QGuiApplication::screenAdded, editorWindow, watchScreen);
         QObject::connect(&controller, &AppController::editorScreenRequested, editorWindow,
-                         [editorWindow, layer](const QString &screenName) {
+                         [editorWindow, layer, resizeForScreen](const QString &screenName) {
+            if (screenName.isEmpty()) {
+                layer->setWantsToBeOnActiveScreen(true);
+                resizeForScreen(editorWindow->screen());
+                return;
+            }
             QScreen *target = nullptr;
             for (QScreen *candidate : QGuiApplication::screens()) {
                 if (candidate->name() == screenName) {
@@ -124,12 +186,8 @@ int main(int argc, char *argv[])
             }
             if (!target)
                 return;
-            const QSize available = target->availableGeometry().size();
-            const QSize desired(std::min(1180, std::max(760, available.width() - 72)),
-                                std::min(760, std::max(480, available.height() - 72)));
-            editorWindow->resize(desired);
             layer->setScreen(target);
-            layer->setDesiredSize(desired);
+            resizeForScreen(target);
         });
     }
 
@@ -175,7 +233,8 @@ int main(int argc, char *argv[])
     addAction(QObject::tr("Capture Screen"), &controller, &AppController::captureScreen);
     addAction(QObject::tr("Capture Area"), &controller, &AppController::captureArea);
     addAction(QObject::tr("Scrolling Capture"), &controller, &AppController::startScrollingCapture);
-    addAction(QObject::tr("Recognize Text / QR"), &controller, &AppController::recognizeText);
+    addAction(QObject::tr("Recognize Text"), &commands, [&commands] { commands.execute("ocr", {}); });
+    addAction(QObject::tr("Recognize QR Code"), &commands, [&commands] { commands.execute("qr", {}); });
     QMenu *more = menu.addMenu(QObject::tr("More"));
     QAction *repeat = more->addAction(QObject::tr("Repeat Area Capture"));
     QObject::connect(repeat, &QAction::triggered, &controller, &AppController::repeatArea);
@@ -199,28 +258,9 @@ int main(int argc, char *argv[])
     controller.setTrayIcon(&tray);
     tray.show();
 
-    const bool hasCommand = parser.isSet(screenOption) || parser.isSet(areaOption) || parser.isSet(windowOption)
-        || parser.isSet(repeatOption) || parser.isSet(ocrOption) || !parser.positionalArguments().isEmpty();
-    controller.setEditorVisible(!hasCommand);
-    QTimer::singleShot(0, &controller, [&controller, &parser, screenOption, areaOption, windowOption, repeatOption, ocrOption] {
-        if (parser.isSet(screenOption)) controller.captureScreen();
-        else if (parser.isSet(areaOption)) controller.captureArea();
-        else if (parser.isSet(windowOption)) controller.captureWindow();
-        else if (parser.isSet(repeatOption)) controller.repeatArea();
-        else if (parser.isSet(ocrOption)) {
-            QObject::connect(&controller, &AppController::currentImageChanged, &controller, &AppController::recognizeText, Qt::SingleShotConnection);
-            controller.captureArea();
-        } else if (!parser.positionalArguments().isEmpty()) {
-            const QString argument = parser.positionalArguments().constFirst();
-            if (argument == QStringLiteral("shotter://grab/fullscreen")) controller.captureScreen();
-            else if (argument == QStringLiteral("shotter://grab/area")) controller.captureArea();
-            else if (argument == QStringLiteral("shotter://grab/repeat")) controller.repeatArea();
-            else if (argument == QStringLiteral("shotter://grab/window")) controller.captureWindow();
-            else if (argument == QStringLiteral("shotter://ocr")) {
-                QObject::connect(&controller, &AppController::currentImageChanged, &controller, &AppController::recognizeText, Qt::SingleShotConnection);
-                controller.captureArea();
-            } else controller.openPath(argument);
-        }
-    });
+    // Shottr is a tray utility: an ordinary launch stays out of the way until
+    // the tray menu, a capture command, or an image explicitly opens the editor.
+    controller.setEditorVisible(false);
+    if (!requested.isEmpty()) commands.execute(requested.first(), argument);
     return app.exec();
 }

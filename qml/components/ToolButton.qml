@@ -8,8 +8,8 @@ ToolButton {
     property bool selected: false
     property real iconSize: 20
     property color iconColor: "#4d5155"
-    implicitWidth: 34
-    implicitHeight: 34
+    implicitWidth: 30
+    implicitHeight: 30
     hoverEnabled: true
     font.pixelSize: 17
     scale: down ? 0.94 : 1

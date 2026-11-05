@@ -14,6 +14,7 @@ class QQuickItem;
 class QQuickView;
 class QScreen;
 class QSystemTrayIcon;
+class QProcess;
 
 class AppController final : public QObject
 {
@@ -27,6 +28,10 @@ class AppController final : public QObject
     Q_PROPERTY(QString defaultFolder READ defaultFolder NOTIFY settingsChanged)
     Q_PROPERTY(bool thumbnailAfterArea READ thumbnailAfterArea NOTIFY settingsChanged)
     Q_PROPERTY(bool editorVisible READ editorVisible WRITE setEditorVisible NOTIFY editorVisibleChanged)
+    Q_PROPERTY(QVariantList ocrWords READ ocrWords NOTIFY ocrChanged)
+    Q_PROPERTY(bool ocrBusy READ ocrBusy NOTIFY ocrChanged)
+    Q_PROPERTY(QStringList ocrLanguages READ ocrLanguages WRITE setOcrLanguages NOTIFY settingsChanged)
+    Q_PROPERTY(QStringList availableOcrLanguages READ availableOcrLanguages NOTIFY ocrLanguagesAvailableChanged)
 
 public:
     explicit AppController(QObject *parent = nullptr);
@@ -41,6 +46,13 @@ public:
     QString defaultFolder() const;
     bool thumbnailAfterArea() const;
     bool editorVisible() const;
+    QVariantList ocrWords() const { return m_ocrWords; }
+    bool ocrBusy() const;
+    QStringList ocrLanguages() const;
+    void setOcrLanguages(const QStringList &languages);
+    QStringList availableOcrLanguages() const { return m_availableOcrLanguages; }
+    Q_INVOKABLE void refreshOcrLanguages();
+    Q_INVOKABLE void dismissOcr();
 
     void setSettingsVisible(bool visible);
     void setEditorVisible(bool visible);
@@ -60,6 +72,7 @@ public:
     Q_INVOKABLE void openPath(const QString &pathOrUrl);
     Q_INVOKABLE void loadClipboard();
     Q_INVOKABLE void reopenEditor();
+    Q_INVOKABLE bool restoreImage(const QUrl &source);
     Q_INVOKABLE void copyCurrent();
     Q_INVOKABLE void saveCurrent();
     Q_INVOKABLE void saveAs();
@@ -76,8 +89,8 @@ public:
     Q_INVOKABLE QString copyDarkestColor(qreal x, qreal y, qreal displayWidth, qreal displayHeight);
     Q_INVOKABLE QString copyAverageColor(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight);
     Q_INVOKABLE void copyText(const QString &text);
-    Q_INVOKABLE void recognizeText();
-    Q_INVOKABLE void recognizeQr();
+    Q_INVOKABLE void recognizeText(const QRectF &region = {});
+    Q_INVOKABLE void recognizeQr(const QRectF &region = {});
     Q_INVOKABLE void uploadCurrent();
     Q_INVOKABLE QVariant setting(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
@@ -88,7 +101,13 @@ public:
     Q_INVOKABLE void resizePin(QObject *window, qreal factor);
 
 signals:
+    void ocrChanged();
+    void ocrLanguagesAvailableChanged();
     void currentImageChanged();
+    void documentLoaded();
+    void captureFinished();
+    void editorActionRequested(const QString &action);
+    void rasterized();
     void statusChanged();
     void busyChanged();
     void settingsVisibleChanged();
@@ -122,6 +141,7 @@ private:
     void setStatus(const QString &message);
     void setBusy(bool busy);
     void finishExport(const QImage &image, const QString &action);
+    void uploadImage(const QString &path);
     QString saveImage(const QImage &image, bool chooseName);
     void createPin(const QString &path);
     QRect mapDisplayRect(qreal x, qreal y, qreal width, qreal height, qreal displayWidth, qreal displayHeight, const QImage &image) const;
@@ -133,6 +153,10 @@ private:
     void showEditorOnScreen(const QString &screenName = {});
 
     QUrl m_currentImage;
+    QVariantList m_ocrWords;
+    QStringList m_availableOcrLanguages;
+    QPointer<QProcess> m_ocrProcess;
+    QImage m_imageData;
     QSize m_imageSize;
     QString m_currentPath;
     QString m_status;

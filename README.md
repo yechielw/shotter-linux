@@ -10,15 +10,16 @@ The project is intentionally named **Shotter** to distinguish this independent L
 - Frozen area selection with one `wlr-layer-shell` overlay per monitor. Mixed scale factors and monitor placement stay compositor-owned.
 - Full screen, area, repeat-area, delayed, and interactive window capture.
 - A compact Shottr-style editor with crop/select, arrow, line, rectangle, oval, text, freehand, highlighter, spotlight, counter, ruler, color picker, pixelation, background-aware erase, and magnifier callout tools.
-- Reselectable and movable vector annotations, undo/redo, live color/weight/style editing, outline/translucent/opaque/hand-drawn shape treatments, curved hand-drawn arrows, real 2× magnifier callouts, zooming, panning, and pixel measurements.
+- Reselectable, movable and resizable annotations, drawing previews, alignment snapping, text re-editing, and undo/redo across vector and raster edits. Outline/translucent/opaque/hand-drawn shape treatments, curved arrows, 2× magnifier callouts, zooming, panning, and pixel measurements.
 - Real image crop, resize, pixelation, erase, gradient backdrop, rounded corners, and shadow rendering.
 - Multi-capture side-by-side composition.
 - Manual scrolling capture with automatic overlap detection and stitching.
-- OCR through Tesseract, QR decoding through zbar, pixel/text/average color sampling, and HEX/RGB/HSL clipboard formats.
+- Selectable OCR overlay through Tesseract, QR decoding through zbar, pixel/text/average color sampling, and HEX/RGB/HSL clipboard formats.
 - Copy, automatic or explicit save, Save As, PNG/JPEG/WebP export, quick thumbnail, and drag-free pinned references.
 - Pinned references use layer-shell's overlay layer, so they can stay over regular and fullscreen windows on supporting compositors.
 - S3-compatible uploads using AWS SigV4 (AWS S3, Cloudflare R2, Backblaze, MinIO, Yandex, and compatible endpoints).
-- Tray menu, settings, `shotter://` actions, and command-line capture commands.
+- Tray menu, settings, `shotter://` actions, and single-instance command-line capture/editor commands.
+- Tray-first startup: launching `shotter` starts minimized; reopen the editor or start a capture from the tray.
 
 ## Run it
 
@@ -38,6 +39,18 @@ ctest --test-dir build --output-on-failure
 
 The flake supplies Qt 6, LayerShellQt, grim, slurp, Tesseract, zbar, and curl. The packaged executable defaults to the Wayland Qt platform plugin.
 
+Extract Text (`Ctrl+O` or `--extract-text`) highlights recognized words over the image.
+Drag across words/lines, Shift-click to extend, or double-click a line; `Ctrl+C` copies
+only the selected text. `Ctrl+A` explicitly selects all text. Recognition itself never
+changes the clipboard. Done (`--dismiss-ocr`) returns to annotation mode; Escape still
+closes the editor. OCR highlights are not included in image exports.
+
+Settings → Advanced → OCR languages supports multiple simultaneous languages
+(for example English + Hebrew). The searchable checklist uses installed Tesseract
+language packs; the Nix environment includes all languages. Existing single-language
+preferences are retained. Recognition runs asynchronously and is cancelled if the
+underlying image changes.
+
 ## Global shortcuts
 
 Wayland does not permit ordinary applications to grab arbitrary global keys. Bind Shotter's stable commands in your compositor's shortcut settings:
@@ -48,7 +61,31 @@ shotter --capture-area
 shotter --capture-window
 shotter --repeat-area
 shotter --ocr
+shotter --qr
+shotter --scrolling-capture
+shotter --capture-delayed
+shotter --reopen
+shotter --close
+shotter --tool-arrow
+shotter --extract-text
+shotter --extract-qr
+shotter --undo
+shotter --list-actions
 ```
+
+Each listed action has a `--name` flag and an equivalent `--action name` form.
+Commands are delivered over the session D-Bus to the running tray instance;
+they do not create a second editor or tray icon. `--ocr` / `--qr` capture a new
+area, while `--extract-text` / `--extract-qr` process the editor selection (or the
+whole image when there is no selection). Open an image with `shotter image.png`.
+Use one action per invocation. No hotkeys are registered globally by the app.
+
+Inside the editor, Escape hides the editor while retaining the image. Local
+shortcuts follow the DMG menu definitions with Ctrl replacing Cmd: A/T/R/D/M/H/B/S/C/O/L
+select the drawing tools, Ctrl+O extracts text, Ctrl+Shift+O opens a file,
+Ctrl+Shift+V loads the clipboard, Ctrl+2 zooms to selection, and Q/W zoom to its
+corners. C copies the average color when a region is selected; otherwise it
+selects Counter. Hold Alt while dragging an object to temporarily bypass snapping.
 
 For Hyprland, for example:
 
@@ -65,11 +102,22 @@ Shotter first uses `grim`, which talks directly to the compositor's screencopy p
 
 If screencopy is not exposed, Shotter asks `org.freedesktop.portal.Screenshot` for a compositor-approved capture. The portal path works on desktops such as KDE Plasma and GNOME, but the desktop may show its own security picker. That is a Wayland security boundary, not something an application can bypass.
 
-On Wayland, the editor is an unanchored top-layer surface, so it floats independently of compositor tiling and window rules without reserving desktop space. Per-output capture overlays, scrolling controls, and pinned references also use layer-shell with roles appropriate to each surface.
+The editor is a centered, unanchored layer-shell surface, not a tiling window.
+It opens at half the output's logical width and half its height (one quarter of
+the screen area), without reserving desktop space. The compositor selects the
+active output on reopening; captures can select their specific output. There is
+one icon toolbar, no titlebar or File/Edit/Draw/Zoom menu row. Additional editor
+commands remain in the three-dot overflow menu. Settings use a normal window;
+capture overlays, thumbnails, scrolling controls and pins also use layer shell.
 
 ## Current parity boundary
 
-This repository provides the complete native architecture and the core daily Shottr workflow. A few macOS-specific or service-specific details remain deliberately outside the 0.1 release: automatic input injection for scrolling (manual capture is implemented), Shortcuts/Raycast/Alfred integrations, Shottr Cloud, APCA/OKLCH contrast analysis, animated GIF export, and editable project-file persistence. See [docs/PARITY.md](docs/PARITY.md) for the detailed matrix.
+This is still not a one-to-one replacement. Core editing is improved, but smart
+selection/text-only erase, advanced text/arrow styles, draggable image overlays,
+GIF export, automatic scrolling, contrast analysis, and project persistence
+remain incomplete. Window capture is also compositor-dependent. See
+[docs/PARITY.md](docs/PARITY.md) and the [DMG audit](docs/DMG-AUDIT.md) for the
+evidence and remaining gaps.
 
 ## License and attribution
 

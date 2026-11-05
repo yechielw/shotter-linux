@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 Menu {
-    implicitWidth: 198
+    implicitWidth: 310
     topPadding: 5
     bottomPadding: 5
     leftPadding: 4
