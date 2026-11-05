@@ -14,7 +14,7 @@ QStringList CommandServer::actions()
             "copy", "copy-selection", "save", "save-as", "pin", "upload", "print", "add-capture",
             "toggle-snapping", "toggle-similar-snapping",
             "extract-text", "dismiss-ocr", "extract-qr", "undo", "redo", "delete", "duplicate", "select-all",
-            "deselect", "crop", "uncrop", "rasterize", "resize", "backdrop",
+            "deselect", "selection-actions", "crop", "uncrop", "rasterize", "resize", "backdrop",
             "zoom-in", "zoom-out", "zoom-fit", "zoom-100", "zoom-selection",
             "selection-top-left", "selection-bottom-right", "copy-color", "copy-text-color",
             "copy-average-color", "nudge-left", "nudge-right", "nudge-up", "nudge-down",

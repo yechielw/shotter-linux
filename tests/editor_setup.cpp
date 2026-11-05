@@ -17,6 +17,21 @@ class EditorTestSetup : public QObject
 public:
     AppController controller;
     QTemporaryDir ocrBin;
+    QByteArray realPath;
+    Q_INVOKABLE void useRecognitionStubs(bool enabled) {
+        if (enabled) {
+            realPath = qgetenv("PATH");
+            for (const auto &name : {"tesseract", "zbarimg"}) {
+                const QString program = ocrBin.filePath(name);
+                if (!QFile::exists(program)) QFile::link(qEnvironmentVariable("SHOTTER_OCR_STUB"), program);
+            }
+            qputenv("PATH", ocrBin.path().toUtf8());
+            qputenv("SHOTTER_OCR_STUB_MODE", "dimensions");
+        } else {
+            qputenv("PATH", realPath);
+            qunsetenv("SHOTTER_OCR_STUB_MODE");
+        }
+    }
     Q_INVOKABLE void recognizeFixture(QObject *popup = nullptr) {
         const QString program = ocrBin.filePath("tesseract");
         if (!QFile::exists(program)) QFile::link(qEnvironmentVariable("SHOTTER_OCR_STUB"), program);

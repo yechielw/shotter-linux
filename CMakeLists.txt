@@ -96,7 +96,7 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test QuickTest)
     qt_add_executable(ocr-stub tests/ocr_stub.cpp)
-    target_link_libraries(ocr-stub PRIVATE Qt6::Core)
+    target_link_libraries(ocr-stub PRIVATE Qt6::Core Qt6::Gui)
     qt_add_executable(imageops-test
         tests/imageops_test.cpp
         src/appcontroller.cpp

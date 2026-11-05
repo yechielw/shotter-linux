@@ -33,7 +33,37 @@ The [official start guide](https://shottr.cc/kb/startguide/) confirms selection 
 [precision guide](https://shottr.cc/kb/precision) confirms selection nudge/resize,
 corner zoom, color copying, and alternate zoom shortcuts.
 
-## Regressions corrected
+## Selection workflow audit — November 2026
+
+Re-extracted the supplied DMG with 7-Zip 26.04. Strings in
+`Base.lproj/Main.storyboardc/NSWindowController-B8D-0N-5wS.nib` expose
+`btnCrop`, `scSelectionButtons`, `scSelectionClick:`, and these selection-control
+tooltips: Autoadjust, Resize, Recognize Text or QR, Imprint Selection Size,
+Erase, Cut Out, and Reset Selection. This is a dedicated selection control group,
+not merely a whole-image OCR command in an application menu. The official
+[start guide](https://shottr.cc/kb/startguide/) also explicitly describes OCR from
+the Crop/Select marquee via Cmd+O or a toolbar button.
+
+Linux now switches the drawing-tool strip to Crop, recognition, and Clear Selection
+while an area is selected. Recognition opens a menu offering text and QR extraction
+from that area; the same menu is available by right-clicking inside the marquee,
+Shift+F10, or `--selection-actions`. Right-drag still pans. Both extraction paths
+retain native image coordinates at every zoom, and text extraction retains the
+selectable OCR overlay rather than automatically copying all recognized text.
+Escape still closes the editor, per the explicit Linux behavior requested.
+End-to-end tests drag a region in reverse at 50%, 100% and 200% zoom, invoke both
+recognition paths through their menus, and assert the exact cropped input dimensions
+and OCR offsets. They also caught and fixed the scrolling viewport stealing image
+selection/resize gestures when zoomed in. Selection-toolbar bounds are checked at
+320–960 logical pixels, along with right-drag panning and keyboard menu access.
+
+This reproduces the verified selection-first interaction, not every selection
+operation found in the original NIB. Autoadjust, imprint-size and cut-out are not
+implemented by this change. The DMG contains a compiled application and UI metadata,
+not the original source; no macOS runtime behavior was inferred as proven from
+static strings alone.
+
+## Regressions corrected (earlier audit)
 
 - Zoom-dependent export resolution and leaked selection handles.
 - Incorrect Qt ellipse API usage and spotlight erasing earlier vector content.

@@ -31,6 +31,8 @@ Item {
     property rect dragStartSelection: Qt.rect(0, 0, 0, 0)
     property string counterInput: ""
     property bool panning: false
+    property bool panMoved: false
+    property point panStartPointer: Qt.point(0,0)
     property bool spaceHeld: false
     property point lastPointer: Qt.point(0,0)
     property alias imageStatus: baseImage.status
@@ -40,6 +42,7 @@ Item {
     signal toolRequested(string value)
     signal panRequested(real dx, real dy)
     signal zoomRequested(real factor)
+    signal selectionMenuRequested(real x, real y)
 
     width: Math.max(1, baseImage.sourceSize.width * zoom)
     height: Math.max(1, baseImage.sourceSize.height * zoom)
@@ -474,6 +477,7 @@ Item {
                 x: modelData.x*objectOutline.width-4; y: modelData.y*objectOutline.height-4
                 MouseArea {
                     anchors.fill: parent; anchors.margins: -5
+                    preventStealing: true
                     property var original
                     property rect originalBounds
                     property point startPointer
@@ -531,6 +535,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     anchors.margins: -6
+                    preventStealing: true
                     cursorShape: parent.modelData.x === parent.modelData.y ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
                     onPressed: parent.startSelection = root.selection
                     onPositionChanged: mouse => {
@@ -593,13 +598,17 @@ Item {
         z: 2
         anchors.fill: parent
         hoverEnabled: true
+        // Once an image gesture starts, the viewport must not turn it into a flick.
+        preventStealing: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: root.tool === "select" ? Qt.CrossCursor : root.tool === "color" ? Qt.PointingHandCursor : Qt.CrossCursor
         onPressed: mouse => {
             if (textEditor.visible) textEditor.commit()
             root.forceActiveFocus()
             if (mouse.button === Qt.RightButton || root.spaceHeld) {
-                root.panning=true; root.lastPointer=Qt.point(mouse.x,mouse.y); return
+                root.panning=true; root.panMoved=false
+                root.panStartPointer=Qt.point(mouse.x,mouse.y); root.lastPointer=root.panStartPointer
+                return
             }
             const p = Qt.point(mouse.x / root.zoom, mouse.y / root.zoom)
             root.pressPoint = p
@@ -637,6 +646,8 @@ Item {
         }
         onPositionChanged: mouse => {
             if (root.panning) {
+                if (Math.abs(mouse.x-root.panStartPointer.x) + Math.abs(mouse.y-root.panStartPointer.y) > 6) root.panMoved=true
+                if (!root.panMoved) return
                 root.panRequested(mouse.x-root.lastPointer.x,mouse.y-root.lastPointer.y)
                 root.lastPointer=Qt.point(mouse.x,mouse.y)
                 return
@@ -676,7 +687,16 @@ Item {
         }
         onReleased: mouse => {
             root.previewAnnotation=null
-            if (root.panning) { root.panning=false; return }
+            if (root.panning) {
+                root.panning=false
+                const x=mouse.x/root.zoom, y=mouse.y/root.zoom
+                if (mouse.button === Qt.RightButton && !root.panMoved && root.tool === "select"
+                    && root.selection.width > 0 && root.selection.height > 0
+                    && x >= root.selection.x && x <= root.selection.x+root.selection.width
+                    && y >= root.selection.y && y <= root.selection.y+root.selection.height)
+                    root.selectionMenuRequested(mouse.x,mouse.y)
+                return
+            }
             const p = root.constrainedPoint(Qt.point(mouse.x / root.zoom, mouse.y / root.zoom),mouse.modifiers)
             if (root.tool === "select") {
                 if (root.dragMode === "annotation" && root.dragSnapshot

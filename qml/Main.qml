@@ -40,6 +40,12 @@ ApplicationWindow {
     property color hoveredColor: "#ffffff"
     readonly property bool textInputActive: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property bool ocrActive: controller.ocrBusy || controller.ocrWords.length > 0
+    readonly property bool selectionMode: !ocrActive && activeTool === "select"
+        && editorCanvas.selectedIndex < 0 && editorCanvas.selection.width > 0 && editorCanvas.selection.height > 0
+    readonly property bool validAreaSelection: selectionMode
+        && editorCanvas.selection.x < controller.imageSize.width && editorCanvas.selection.y < controller.imageSize.height
+        && editorCanvas.selection.x + editorCanvas.selection.width > 0 && editorCanvas.selection.y + editorCanvas.selection.height > 0
+    onSelectionModeChanged: if (!selectionMode) selectionMenu.close()
     property real activeThickness: 5
     property bool fillShapes: false
     property real fillOpacity: 1
@@ -57,6 +63,10 @@ ApplicationWindow {
     }
     function dispatch(action) {
         editorCanvas.finishText()
+        if (action === "selection-actions") {
+            if (selectionMode) selectionMenu.popup(Math.max(0, root.width / 2 - selectionMenu.width / 2), 4)
+            return
+        }
         if (action.indexOf("tool-") === 0) { controller.dismissOcr(); activeTool=action.slice(5); editorCanvas.forceActiveFocus(); return }
         if (ocrActive && action === "copy-selection") { ocrOverlay.copySelection(); return }
         if (ocrActive && action === "select-all") { ocrOverlay.selectAll(); return }
@@ -123,6 +133,22 @@ ApplicationWindow {
         { id:"line", icon:"line", tip:"Line (L)", key:"L" },
         { id:"color", icon:"color", tip:"Color picker (Tab)" }
     ]
+
+    // The original has a separate Crop / Recognize Text or QR selection toolbar.
+    // Share one menu between that toolbar, the marquee context menu and CLI.
+    ShotterMenu {
+        id: selectionMenu
+        objectName: "selectionMenu"
+        parent: root.contentItem
+        implicitWidth: Math.min(300, root.width - 20)
+        ShotterMenuItem { objectName: "selectionExtractText"; text: "Extract Text from Selection\tCtrl+O"; enabled: root.validAreaSelection; onTriggered: root.dispatch("extract-text") }
+        ShotterMenuItem { objectName: "selectionExtractQr"; text: "Extract QR Code from Selection"; enabled: root.validAreaSelection; onTriggered: root.dispatch("extract-qr") }
+        MenuSeparator {}
+        ShotterMenuItem { text: "Copy Selection\tCtrl+C"; enabled: root.validAreaSelection; onTriggered: root.dispatch("copy-selection") }
+        ShotterMenuItem { text: "Crop to Selection\tEnter"; enabled: root.validAreaSelection; onTriggered: root.dispatch("crop") }
+        MenuSeparator {}
+        ShotterMenuItem { text: "Clear Selection"; onTriggered: root.dispatch("deselect") }
+    }
 
     // These commands live in the overflow menu, not in a second title/menu row.
     ShotterMenu {
@@ -220,7 +246,7 @@ ApplicationWindow {
             Rectangle { Layout.leftMargin: 6; Layout.rightMargin: 6; width: 1; Layout.fillHeight: true; Layout.topMargin: 13; Layout.bottomMargin: 13; color: "#dedede" }
 
             Repeater {
-                model: root.tools.slice(0, root.visibleToolCount)
+                model: root.selectionMode ? [] : root.tools.slice(0, root.visibleToolCount)
                 ToolButton {
                     required property var modelData
                     iconName: modelData.icon
@@ -228,6 +254,35 @@ ApplicationWindow {
                     selected: root.activeTool === modelData.id
                     onClicked: root.dispatch("tool-" + modelData.id)
                 }
+            }
+
+            ToolButton {
+                objectName: "selectionCropButton"
+                visible: root.selectionMode
+                enabled: root.validAreaSelection
+                implicitWidth: root.narrowToolbar ? 30 : 48
+                text: "Crop"; font.pixelSize: 12
+                iconName: root.narrowToolbar ? "select" : ""
+                toolTip: "Crop to selection (Enter)"
+                onClicked: root.dispatch("crop")
+            }
+            ToolButton {
+                id: selectionRecognition
+                objectName: "selectionRecognitionButton"
+                visible: root.selectionMode
+                iconName: "ocr"
+                toolTip: "Extract text or QR code from selection"
+                onClicked: {
+                    const p = mapToItem(root.contentItem, 0, height)
+                    selectionMenu.popup(p.x, p.y + 4)
+                }
+            }
+            ToolButton {
+                objectName: "selectionClearButton"
+                visible: root.selectionMode
+                iconName: "close"
+                toolTip: "Clear selection"
+                onClicked: root.dispatch("deselect")
             }
 
             ToolButton {
@@ -240,7 +295,7 @@ ApplicationWindow {
                     y: parent.height
                     Component.onCompleted: addMenu(editorCommands)
                     Repeater {
-                        model: root.tools.slice(root.visibleToolCount)
+                        model: root.selectionMode ? root.tools : root.tools.slice(root.visibleToolCount)
                         ShotterMenuItem {
                             required property var modelData
                             text: modelData.tip
@@ -248,8 +303,8 @@ ApplicationWindow {
                         }
                     }
                     MenuSeparator { visible: root.visibleToolCount < root.tools.length }
-                    ShotterMenuItem { objectName: "extractTextAction"; text: "Extract Text"; onTriggered: root.dispatch("extract-text") }
-                    ShotterMenuItem { objectName: "extractQrAction"; text: "Extract QR Code"; onTriggered: root.dispatch("extract-qr") }
+                    ShotterMenuItem { objectName: "extractTextAction"; text: root.selectionMode ? "Extract Text from Selection" : "Extract Text"; onTriggered: root.dispatch("extract-text") }
+                    ShotterMenuItem { objectName: "extractQrAction"; text: root.selectionMode ? "Extract QR Code from Selection" : "Extract QR Code"; onTriggered: root.dispatch("extract-qr") }
                     ShotterMenu {
                         title: "Actions"
                         ShotterMenuItem { text: "Capture Screen"; onTriggered: controller.captureScreen() }
@@ -365,6 +420,10 @@ ApplicationWindow {
             onHoveredColor: value => root.hoveredColor = value
             onMessage: value => localToast.message = value
             onToolRequested: value => root.activeTool = value
+            onSelectionMenuRequested: (x,y) => {
+                const p = editorCanvas.mapToItem(root.contentItem, x, y)
+                if (root.selectionMode) selectionMenu.popup(p.x, p.y)
+            }
             onPanRequested: (dx,dy) => {
                 viewport.contentX=Math.max(0,Math.min(viewport.contentWidth-viewport.width,viewport.contentX-dx))
                 viewport.contentY=Math.max(0,Math.min(viewport.contentHeight-viewport.height,viewport.contentY-dy))
@@ -627,6 +686,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: controller.openFile() }
     Shortcut { sequence: "Ctrl+Shift+V"; onActivated: controller.loadClipboard() }
     Shortcut { sequence: "Ctrl+O"; onActivated: root.dispatch("extract-text") }
+    Shortcut { sequences: ["Shift+F10", "Menu"]; enabled: root.selectionMode; onActivated: root.dispatch("selection-actions") }
     Shortcut { sequence: "Ctrl+Z"; enabled: !root.textInputActive; onActivated: root.dispatch("undo") }
     Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !root.textInputActive; onActivated: root.dispatch("redo") }
     Shortcut { sequence: "Ctrl+D"; enabled: !root.textInputActive; onActivated: root.dispatch("duplicate") }

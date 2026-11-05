@@ -40,6 +40,12 @@ ctest --test-dir build --output-on-failure
 The flake supplies Qt 6, LayerShellQt, grim, slurp, Tesseract, zbar, and curl. The packaged executable defaults to the Wayland Qt platform plugin.
 
 Extract Text (`Ctrl+O` or `--extract-text`) highlights recognized words over the image.
+With Crop/Select (`V`), drag a rectangle first: the toolbar switches to selection
+actions. Its recognition button offers **Extract Text from Selection** and
+**Extract QR Code from Selection**. Right-click inside the marquee (or use
+`Shift+F10` / `--selection-actions`) for the same menu, plus Copy and Crop.
+Recognition processes only that rectangle, without permanently cropping the image.
+Clear Selection returns to the drawing toolbar; right-drag and Space-drag still pan.
 Drag across words/lines, Shift-click to extend, or double-click a line; `Ctrl+C` copies
 only the selected text. `Ctrl+A` explicitly selects all text. Recognition itself never
 changes the clipboard. Done (`--dismiss-ocr`) returns to annotation mode; Escape still
